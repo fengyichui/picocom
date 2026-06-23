@@ -218,7 +218,7 @@ print_map (int flags)
 
 /**********************************************************************/
 
-struct {
+struct picocom_options {
     char *port;
     int baud;
     enum flowcntrl_e flow;
@@ -2150,6 +2150,8 @@ apply_config_item(const char *key, const char *val)
     }
 }
 
+static int profile_matched = 0;
+
 static void
 parse_config_file(const char *profile)
 {
@@ -2159,6 +2161,8 @@ parse_config_file(const char *profile)
     FILE *f;
     char line[1024];
     int in_section;
+
+    profile_matched = 0;
 
     // Pass 1: Parse [default] section
     f = fopen(cfg, "r");
@@ -2175,6 +2179,9 @@ parse_config_file(const char *profile)
             trim_space(sec);
             if (strcmp(sec, "default") == 0) {
                 in_section = 1;
+                if (profile && strcmp(profile, "default") == 0) {
+                    profile_matched = 1;
+                }
             } else {
                 in_section = 0;
             }
@@ -2214,6 +2221,7 @@ parse_config_file(const char *profile)
                 trim_space(sec);
                 if (strcmp(sec, profile) == 0) {
                     in_section = 1;
+                    profile_matched = 1;
                 } else {
                     in_section = 0;
                 }
@@ -2245,13 +2253,13 @@ static void
 parse_args(int argc, char *argv[])
 {
     int r;
-    const char *profile = NULL;
+    static struct picocom_options opts_default;
+    static int default_saved = 0;
 
-    optind = 1;
-    if (argc > 1 && argv[argc - 1][0] != '-') {
-        profile = argv[argc - 1];
+    if (!default_saved) {
+        opts_default = opts;
+        default_saved = 1;
     }
-    parse_config_file(profile);
 
     static struct option longOptions[] =
     {
@@ -2291,15 +2299,39 @@ parse_args(int argc, char *argv[])
         {0, 0, 0, 0}
     };
 
+    /* First pass getopt to find target profile name */
+    optind = 1;
+    opterr = 0;
+    while (1) {
+        int optionIndex = 0;
+        int c = getopt_long(argc, argv, "htirwRulcqXnv:s:r:e:f:b:y:d:p:g:I:x:T:",
+                            longOptions, &optionIndex);
+        if (c < 0) break;
+    }
+
+    char *profile = NULL;
+    if (optind < argc) {
+        profile = argv[argc-1];
+    }
+
+    /* Restore defaults before applying configuration */
+    opts = opts_default;
+
+    if (profile && profile[0] != '\0' && profile[0] != '-') {
+        parse_config_file(profile);
+    } else {
+        parse_config_file("");
+    }
+
+    /* Second pass getopt to apply command line overrides */
+    optind = 1;
+    opterr = 1;
     r = 0;
     while (1) {
         int optionIndex = 0;
         int c;
         int map;
         char *ep;
-
-        /* no default error messages printed. */
-        opterr = 0;
 
         c = getopt_long(argc, argv, "htirwRulcqXnv:s:r:e:f:b:y:d:p:g:I:x:T:",
                         longOptions, &optionIndex);
@@ -2533,7 +2565,8 @@ parse_args(int argc, char *argv[])
             exit(EXIT_FAILURE);
         }
     } else {
-        if ( ! opts.port ) {
+        if ( ! profile_matched ) {
+            if ( opts.port ) free(opts.port);
             opts.port = strdup(argv[argc-1]);
             if ( ! opts.port ) {
                 fprintf(stderr, "Out of memory\n");
