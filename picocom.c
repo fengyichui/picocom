@@ -2151,6 +2151,7 @@ apply_config_item(const char *key, const char *val)
 }
 
 static int profile_matched = 0;
+static int profile_has_device = 0;
 
 static void
 parse_config_file(const char *profile)
@@ -2163,6 +2164,7 @@ parse_config_file(const char *profile)
     int in_section;
 
     profile_matched = 0;
+    profile_has_device = 0;
 
     // Pass 1: Parse [default] section
     f = fopen(cfg, "r");
@@ -2200,6 +2202,9 @@ parse_config_file(const char *profile)
             char *hc = strchr(val, '#');
             if (hc) *hc = '\0';
             trim_space(val);
+            if (profile_matched && strcasecmp(key, "device") == 0) {
+                profile_has_device = 1;
+            }
             apply_config_item(key, val);
         }
     }
@@ -2240,6 +2245,9 @@ parse_config_file(const char *profile)
                 char *hc = strchr(val, '#');
                 if (hc) *hc = '\0';
                 trim_space(val);
+                if (profile_matched && strcasecmp(key, "device") == 0) {
+                    profile_has_device = 1;
+                }
                 apply_config_item(key, val);
             }
         }
@@ -2565,7 +2573,7 @@ parse_args(int argc, char *argv[])
             exit(EXIT_FAILURE);
         }
     } else {
-        if ( ! profile_matched ) {
+        if ( ! profile_matched || ! profile_has_device ) {
             if ( opts.port ) free(opts.port);
             opts.port = strdup(argv[argc-1]);
             if ( ! opts.port ) {
