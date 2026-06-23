@@ -2081,8 +2081,8 @@ show_usage(char *name)
     printf("  --raise-dtr\n");
     printf("  --<t>imestamp\n");
 #ifdef INOTIFY_SUPPORT
-    printf("  --<w>ait\n");
-    printf("  --<R>econnect (implies -w)\n");
+    printf("  --<a>uto-connect new | latest | direct (default: direct)\n");
+    printf("  --no-reconnect\n");
 #endif
     printf("  --<q>uiet\n");
     printf("  --<h>elp\n");
@@ -2322,8 +2322,8 @@ parse_args(int argc, char *argv[])
         {"raise-rts", no_argument, 0, 3},
         {"raise-dtr", no_argument, 0, 4},
 #ifdef INOTIFY_SUPPORT
-        {"wait", no_argument, 0, 'w'},
-        {"reconnect", no_argument, 0, 'R'},
+        {"auto-connect", required_argument, 0, 'a'},
+        {"no-reconnect", no_argument, 0, 5},
 #endif
         {"tx-delay", required_argument, 0, 'T'},
         {"quiet", no_argument, 0, 'q'},
@@ -2336,7 +2336,7 @@ parse_args(int argc, char *argv[])
     opterr = 0;
     while (1) {
         int optionIndex = 0;
-        int c = getopt_long(argc, argv, "htirwRulcqXnv:s:r:e:f:b:y:d:p:g:I:x:T:",
+        int c = getopt_long(argc, argv, "htira:ulcqXnv:s:r:e:f:b:y:d:p:g:I:x:T:",
                             longOptions, &optionIndex);
         if (c < 0) break;
     }
@@ -2365,7 +2365,7 @@ parse_args(int argc, char *argv[])
         int map;
         char *ep;
 
-        c = getopt_long(argc, argv, "htirwRulcqXnv:s:r:e:f:b:y:d:p:g:I:x:T:",
+        c = getopt_long(argc, argv, "htira:ulcqXnv:s:r:e:f:b:y:d:p:g:I:x:T:",
                         longOptions, &optionIndex);
 
         if (c < 0)
@@ -2553,11 +2553,20 @@ parse_args(int argc, char *argv[])
             opts.exit = 1;
             break;
 #ifdef INOTIFY_SUPPORT
-        case 'R':
-            opts.reconnect = 1;
-            /* reconnect implies wait */
-        case 'w':
-            opts.wait = 1;
+        case 'a':
+            if (strcasecmp(optarg, "new") == 0) {
+                opts.auto_connect = AUTO_CONNECT_NEW;
+            } else if (strcasecmp(optarg, "latest") == 0) {
+                opts.auto_connect = AUTO_CONNECT_LATEST;
+            } else if (strcasecmp(optarg, "direct") == 0) {
+                opts.auto_connect = AUTO_CONNECT_DIRECT;
+            } else {
+                fprintf(stderr, "Invalid --auto-connect strategy: %s\n", optarg);
+                r = -1;
+            }
+            break;
+        case 5:
+            opts.no_reconnect = 1;
             break;
 #endif
         case 'q':
@@ -2591,7 +2600,7 @@ parse_args(int argc, char *argv[])
     if ( opts.exit ) opts.exit_after = -1;
 
     if ( (argc - optind) < 1 ) {
-        if ( ! opts.port ) {
+        if ( ! opts.port && opts.auto_connect == AUTO_CONNECT_DIRECT ) {
             fprintf(stderr, "No port given\n");
             fprintf(stderr, "Run with '--help'.\n");
             exit(EXIT_FAILURE);
