@@ -2819,8 +2819,9 @@ main (int argc, char *argv[])
     int ler = LE_CMD;
     int r;
 
-start_again:
     parse_args(argc, argv);
+
+reconnect_loop:
 
     establish_signal_handlers();
 
@@ -2854,7 +2855,7 @@ start_again:
             pinfo("Error: cannot open %s: %s\r\n", opts.port, strerror(errno));
             pinfo("Retry ...\r\n");
             sleep(1);
-            goto start_again;
+            goto reconnect_loop;
         } else {
             fatal("cannot open %s: %s", opts.port, strerror(errno));
         }
@@ -2977,21 +2978,31 @@ start_again:
     pinfo("\r\n");
     pinfo("Terminating...\r\n");
 
+    if (opts.reconnect && ler == LE_RECONNECT) {
+        pinfo("\r\npicocom: Port disconnected. Reconnecting...\r\n");
+        if (tty_fd >= 0) {
+            close(tty_fd);
+            tty_fd = -1;
+        }
+        term_reset(STI);
+#ifdef UUCP_LOCK_DIR
+        uucp_unlock();
+#endif
+        sleep(1);
+        goto reconnect_loop;
+    }
+
     if ( ler == LE_CMD || ler == LE_SIGNAL )
         cleanup(0 /* drain */, opts.noreset, opts.hangup);
     else
         cleanup(1 /* drain */, opts.noreset, opts.hangup);
 
-    if (opts.reconnect && ler == LE_RECONNECT) {
-        pinfo("read zero bytes from port\r\n");
-        close(tty_fd);
-        term_reset(STI);
-        goto start_again;
-    } else if ( ler == LE_SIGNAL ) {
+    if ( ler == LE_SIGNAL ) {
         pinfo("Picocom was killed\r\n");
         xcode = EXIT_FAILURE;
-    } else
+    } else {
         pinfo("Thanks for using picocom\r\n");
+    }
 
     return xcode;
 }
