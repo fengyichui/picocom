@@ -40,11 +40,11 @@
 #include <limits.h>
 #include <sys/time.h>
 #include <time.h>
+#include <dirent.h>
 #ifdef USE_FLOCK
 #include <sys/file.h>
 #endif
 #ifdef LINENOISE
-#include <dirent.h>
 #include <libgen.h>
 #endif
 
@@ -2107,6 +2107,97 @@ show_usage(char *name)
     printf("Help disabled.\n");
 #endif /* of NO_HELP */
     fflush(stdout);
+}
+
+/**********************************************************************/
+
+struct serial_device_info {
+    char path[PATH_MAX];
+    double creation_time;
+};
+
+static void trim_space(char *str);
+
+/*
+ * Get the device "creation" time using st_ctime.
+ * On POSIX, st_ctime is the status change time. For dynamic device nodes
+ * in /dev/, this closely approximates the node's creation/insertion time.
+ */
+static double
+get_device_creation_time(const char *path)
+{
+    struct stat st;
+    if (stat(path, &st) == 0) {
+        return (double)st.st_ctime;
+    }
+    return -1.0;
+}
+
+static int
+scan_serial_devices(struct serial_device_info *devices, int max_devices)
+{
+    DIR *dir;
+    struct dirent *entry;
+    int count = 0;
+    if (max_devices <= 0) return 0;
+    const char *sys_class_tty = getenv("PICOCOM_SYS_CLASS_TTY");
+    int is_mock = (sys_class_tty != NULL);
+    if (!sys_class_tty) {
+        sys_class_tty = "/sys/class/tty";
+    }
+
+    dir = opendir(sys_class_tty);
+    if (!dir) return 0;
+
+    while ((entry = readdir(dir)) != NULL) {
+        if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
+            continue;
+
+        char sys_dev_path[1024];
+        snprintf(sys_dev_path, sizeof(sys_dev_path), "%s/%s/device", sys_class_tty, entry->d_name);
+        
+        int is_valid = 0;
+        if (is_mock) {
+            is_valid = 1;
+        } else {
+            if (access(sys_dev_path, F_OK) == 0) {
+                is_valid = 1;
+            }
+        }
+
+        if (!is_valid) continue;
+
+        char dev_path[PATH_MAX];
+        snprintf(dev_path, sizeof(dev_path), "/dev/%s", entry->d_name);
+
+        if (is_mock) {
+            char entry_file[1024];
+            snprintf(entry_file, sizeof(entry_file), "%s/%s", sys_class_tty, entry->d_name);
+            FILE *ef = fopen(entry_file, "r");
+            if (ef) {
+                char content[PATH_MAX];
+                if (fgets(content, sizeof(content), ef)) {
+                    trim_space(content);
+                    if (content[0] == '/') {
+                        strncpy(dev_path, content, sizeof(dev_path));
+                        dev_path[sizeof(dev_path) - 1] = '\0';
+                    }
+                }
+                fclose(ef);
+            }
+        }
+
+        double ctime = get_device_creation_time(dev_path);
+        if (ctime >= 0) {
+            strncpy(devices[count].path, dev_path, sizeof(devices[count].path));
+            devices[count].path[sizeof(devices[count].path) - 1] = '\0';
+            devices[count].creation_time = ctime;
+            count++;
+            if (count >= max_devices) break;
+        }
+    }
+    closedir(dir);
+    return count;
 }
 
 /**********************************************************************/
