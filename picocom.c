@@ -2440,6 +2440,59 @@ parse_config_file(const char *profile)
 /**********************************************************************/
 
 static void
+print_port_settings(void)
+{
+    if ( opts.quiet )
+        return;
+
+#ifndef NO_HELP
+    printf("picocom v%s\r\n", VERSION_STR);
+    printf("\r\n");
+    printf("port is        : %s\r\n", opts.port ? opts.port : "(null)");
+    printf("flowcontrol    : %s\r\n", flow_str[opts.flow]);
+    printf("baudrate is    : %d\r\n", opts.baud);
+    printf("parity is      : %s\r\n", parity_str[opts.parity]);
+    printf("databits are   : %d\r\n", opts.databits);
+    printf("stopbits are   : %d\r\n", opts.stopbits);
+    printf("txdelay is     : %ld ns\r\n", opts.txdelay.tv_nsec);
+    if ( opts.noescape ) {
+        printf("escape is      : none\r\n");
+    } else {
+        printf("escape is      : C-%c\r\n", KEYC(opts.escape));
+    }
+    printf("local echo is  : %s\r\n", opts.lecho ? "yes" : "no");
+    printf("noinit is      : %s\r\n", opts.noinit ? "yes" : "no");
+    printf("noreset is     : %s\r\n", opts.noreset ? "yes" : "no");
+    printf("hangup is      : %s\r\n", opts.hangup ? "yes" : "no");
+#if defined (UUCP_LOCK_DIR) || defined (USE_FLOCK)
+    printf("nolock is      : %s\r\n", opts.nolock ? "yes" : "no");
+#endif
+    printf("send_cmd is    : %s\r\n",
+           (opts.send_cmd[0] == '\0') ? "disabled" : opts.send_cmd);
+    printf("receive_cmd is : %s\r\n",
+           (opts.receive_cmd[0] == '\0') ? "disabled" : opts.receive_cmd);
+    printf("imap is        : "); print_map(opts.imap);
+    printf("omap is        : "); print_map(opts.omap);
+    printf("emap is        : "); print_map(opts.emap);
+    printf("logfile is     : %s\r\n", opts.log_filename ? opts.log_filename : "none");
+    if ( opts.initstring ) {
+        printf("initstring len : %lu bytes\r\n",
+               (unsigned long)strlen(opts.initstring));
+    } else {
+        printf("initstring     : none\r\n");
+    }
+    if (opts.exit_after < 0) {
+        printf("exit_after is  : not set\r\n");
+    } else {
+        printf("exit_after is  : %d ms\r\n", opts.exit_after);
+    }
+    printf("exit is        : %s\r\n", opts.exit ? "yes" : "no");
+    printf("\r\n");
+    fflush(stdout);
+#endif /* of NO_HELP */
+}
+
+static void
 parse_args(int argc, char *argv[])
 {
     int r;
@@ -2776,53 +2829,6 @@ parse_args(int argc, char *argv[])
         }
     }
 
-    if ( opts.quiet )
-        return;
-
-#ifndef NO_HELP
-    printf("picocom v%s\r\n", VERSION_STR);
-    printf("\r\n");
-    printf("port is        : %s\r\n", opts.port);
-    printf("flowcontrol    : %s\r\n", flow_str[opts.flow]);
-    printf("baudrate is    : %d\r\n", opts.baud);
-    printf("parity is      : %s\r\n", parity_str[opts.parity]);
-    printf("databits are   : %d\r\n", opts.databits);
-    printf("stopbits are   : %d\r\n", opts.stopbits);
-    printf("txdelay is     : %ld ns\r\n", opts.txdelay.tv_nsec);
-    if ( opts.noescape ) {
-        printf("escape is      : none\r\n");
-    } else {
-        printf("escape is      : C-%c\r\n", KEYC(opts.escape));
-    }
-    printf("local echo is  : %s\r\n", opts.lecho ? "yes" : "no");
-    printf("noinit is      : %s\r\n", opts.noinit ? "yes" : "no");
-    printf("noreset is     : %s\r\n", opts.noreset ? "yes" : "no");
-    printf("hangup is      : %s\r\n", opts.hangup ? "yes" : "no");
-#if defined (UUCP_LOCK_DIR) || defined (USE_FLOCK)
-    printf("nolock is      : %s\r\n", opts.nolock ? "yes" : "no");
-#endif
-    printf("send_cmd is    : %s\r\n",
-           (opts.send_cmd[0] == '\0') ? "disabled" : opts.send_cmd);
-    printf("receive_cmd is : %s\r\n",
-           (opts.receive_cmd[0] == '\0') ? "disabled" : opts.receive_cmd);
-    printf("imap is        : "); print_map(opts.imap);
-    printf("omap is        : "); print_map(opts.omap);
-    printf("emap is        : "); print_map(opts.emap);
-    printf("logfile is     : %s\r\n", opts.log_filename ? opts.log_filename : "none");
-    if ( opts.initstring ) {
-        printf("initstring len : %lu bytes\r\n",
-               (unsigned long)strlen(opts.initstring));
-    } else {
-        printf("initstring     : none\r\n");
-    }
-    if (opts.exit_after < 0) {
-        printf("exit_after is  : not set\r\n");
-    } else {
-        printf("exit_after is  : %d ms\r\n", opts.exit_after);
-    }
-    printf("exit is        : %s\r\n", opts.exit ? "yes" : "no");
-    fflush(stdout);
-#endif /* of NO_HELP */
 }
 
 /**********************************************************************/
@@ -2991,6 +2997,7 @@ main (int argc, char *argv[])
     int xcode = EXIT_SUCCESS;
     int ler = LE_CMD;
     int r;
+    int first_time = 1;
 
     parse_args(argc, argv);
 
@@ -3022,6 +3029,11 @@ reconnect_loop:
         } else {
             fatal("Could not resolve auto-connect port");
         }
+    }
+
+    if (first_time) {
+        print_port_settings();
+        first_time = 0;
     }
 
     establish_signal_handlers();

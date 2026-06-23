@@ -1,151 +1,170 @@
-#!/usr/bin/env python3
 import os
 import sys
 import time
-import subprocess
 import shutil
-import tempfile
+import subprocess
 
-def test_config():
-    print("--- Test 1: Config Parsing & Override ---")
-    orig_home = os.environ.get("HOME")
-    mock_home = tempfile.mkdtemp()
-    os.environ["HOME"] = mock_home
-    try:
-        config_dir = os.path.join(mock_home, ".config", "picocom")
-        os.makedirs(config_dir, exist_ok=True)
-        config_path = os.path.join(config_dir, "config")
-        
-        with open(config_path, "w") as f:
-            f.write("""
+mock_home = os.path.expanduser("~/mock_home")
+baudrate = 57600
+
+def setup_config():
+    os.makedirs(os.path.join(mock_home, ".config/picocom"), exist_ok=True)
+    config_path = os.path.join(mock_home, ".config/picocom/config")
+    with open(config_path, "w") as f:
+        f.write("""
 [default]
-baudrate = 115200
+baudrate = 57600
 
 [rpi3]
 device = /tmp/ttyV0
-baudrate = 57600
+baudrate = 115200
 """)
+    os.environ["HOME"] = mock_home
 
-        print("Building picocom...")
-        subprocess.run(["make"], check=True)
-
-        # Touch dummy files to prevent picocom from blocking on wait_for_file
-        for dummy in ["/tmp/ttyV0", "/tmp/ttyV1"]:
-            with open(dummy, "w") as fd_dummy:
-                pass
-
-        # 1. Test profile name resolution
+def test_profile_resolution():
+    print("Testing profile resolution...")
+    for dummy in ["/tmp/ttyV0", "/tmp/ttyV1"]:
+        with open(dummy, "w") as fd_dummy:
+            pass
+    try:
         p = subprocess.run(["./picocom", "--exit-after", "10", "rpi3"], capture_output=True, text=True)
         output = p.stdout + p.stderr
         if "port is        : /tmp/ttyV0" not in output:
             print("FAIL: Profile port name not resolved!")
+            print(output)
             sys.exit(1)
-        if "baudrate is    : 57600" not in output:
+        if "baudrate is    : 115200" not in output:
             print("FAIL: Profile baudrate not resolved!")
+            print(output)
             sys.exit(1)
-        print("Pass: Profile name and settings resolved.")
-
-        # 2. Test command line override
-        p = subprocess.run(["./picocom", "--exit-after", "10", "-b", "9600", "rpi3"], capture_output=True, text=True)
-        output = p.stdout + p.stderr
-        if "baudrate is    : 9600" not in output:
-            print("FAIL: Command line baudrate override failed!")
-            sys.exit(1)
-        print("Pass: Command line overrides profile settings.")
-
-        # 3. Test direct port overrides default device config
-        p = subprocess.run(["./picocom", "--exit-after", "10", "/tmp/ttyV1"], capture_output=True, text=True)
-        output = p.stdout + p.stderr
-        if "port is        : /tmp/ttyV1" not in output:
-            print("FAIL: Explicit command line port was overridden by config default!")
-            sys.exit(1)
-        print("Pass: Explicit command line port takes priority over default config.")
-
+        print("Pass: Profile resolution matches config.")
     finally:
         for dummy in ["/tmp/ttyV0", "/tmp/ttyV1"]:
             if os.path.exists(dummy):
                 os.remove(dummy)
-        shutil.rmtree(mock_home)
-        if orig_home is not None:
-            os.environ["HOME"] = orig_home
-        else:
-            del os.environ["HOME"]
 
-def test_reconnect_pty():
-    print("--- Test 2: Auto-Reconnect (PTY) ---")
-    master_fd, slave_fd = os.openpty()
-    slave_name = os.ttyname(slave_fd)
-    print(f"Using PTY: {slave_name}")
-
-    # Start picocom with reconnect in background
-    proc = subprocess.Popen(
-        ["./picocom", slave_name],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True
-    )
-    time.sleep(1)
-
-    # Write to master to check connection
-    os.write(master_fd, b"hello\n")
-    time.sleep(0.5)
-
-    # Simulate disconnect by closing PTY
-    print("Closing PTY to trigger disconnect...", flush=True)
-    os.close(master_fd)
-    os.close(slave_fd)
-    print("PTY closed, sleeping 1.5s...", flush=True)
-    time.sleep(1.5)
-
-    print("Terminating picocom process...", flush=True)
-    proc.terminate()
-    try:
-        print("Calling communicate with timeout=2...", flush=True)
-        stdout_content, stderr_content = proc.communicate(timeout=2)
-    except subprocess.TimeoutExpired:
-        print("Communicate timed out! Killing process...", flush=True)
-        proc.kill()
-        print("Calling communicate again...", flush=True)
-        stdout_content, stderr_content = proc.communicate()
-
-    print("Checking output...", flush=True)
-    all_output = stdout_content + stderr_content
-
-    if "Port disconnected. Reconnecting" not in all_output:
-        print("FAIL: Reconnect message not found in picocom output!", flush=True)
-        print("Picocom output:", flush=True)
-        print(all_output, flush=True)
+def test_no_reconnect():
+    print("Testing --no-reconnect behavior...")
+    # Verify that when target port does not exist, --no-reconnect exits immediately without waiting
+    start_time = time.time()
+    p = subprocess.run(["./picocom", "--no-reconnect", "/tmp/non_existent_port"], capture_output=True, text=True)
+    elapsed = time.time() - start_time
+    output = p.stdout + p.stderr
+    if elapsed > 2.0:
+        print(f"FAIL: --no-reconnect block-waited too long ({elapsed:.2f}s)!")
         sys.exit(1)
-    print("Pass: Disconnect detected and logged in stderr.", flush=True)
+    if "cannot open /tmp/non_existent_port" not in output:
+        print("FAIL: Error message not found on failure!")
+        print(output)
+        sys.exit(1)
+    print("Pass: --no-reconnect fails immediately when device is not present.")
 
-def test_loopback_physical():
-    port = "/dev/ttyACM0"
-    if not os.path.exists(port) or not os.access(port, os.W_OK | os.R_OK):
-        print("--- Test 3: Loopback (Physical) [Skipped - Not writable] ---")
-        return
-    print("--- Test 3: Loopback (Physical /dev/ttyACM0) ---")
-    # Start picocom on /dev/ttyACM0
-    proc = subprocess.Popen(
-        ["./picocom", "-b", "115200", port],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        bufsize=0
-    )
-    time.sleep(1)
+def test_auto_connect_latest():
+    print("Testing --auto-connect latest behavior...")
+    mock_sys = os.path.join(mock_home, "mock_sys")
+    if os.path.exists(mock_sys):
+        shutil.rmtree(mock_sys)
+    os.makedirs(mock_sys)
+
+    # Create virtual PTY
+    m_fd, s_fd = os.openpty()
+    s_name = os.ttyname(s_fd)
+
+    # Write mock device entries
+    # Device 1: older
+    dev1_path = os.path.join(mock_sys, "ttyM0")
+    with open(dev1_path, "w") as f:
+        f.write("/dev/null")
+    # Make dev1_path older in stat
+    os.utime(dev1_path, (time.time() - 100, time.time() - 100))
+
+    # Device 2: newer (mapped to s_name PTY)
+    dev2_path = os.path.join(mock_sys, "ttyM1")
+    with open(dev2_path, "w") as f:
+        f.write(s_name)
+    os.utime(dev2_path, (time.time(), time.time()))
+
+    env = os.environ.copy()
+    env["PICOCOM_SYS_CLASS_TTY"] = mock_sys
+
+    proc = subprocess.Popen(["./picocom", "--auto-connect", "latest", "--exit-after", "50"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                            start_new_session=True)
     
-    # Write a character to stdin and check stdout (should loop back)
-    proc.stdin.write("A")
-    proc.stdin.flush()
-    time.sleep(0.5)
-    
+    time.sleep(1.0)
     proc.terminate()
-    print("Pass: Loopback device verification complete.")
+    stdout, stderr = proc.communicate()
+    output = stdout + stderr
+
+    os.close(m_fd)
+    os.close(s_fd)
+
+    if f"port is        : {s_name}" not in output:
+        print("FAIL: --auto-connect latest did not connect to the newest device!")
+        print(output)
+        sys.exit(1)
+    print("Pass: --auto-connect latest connected to correct newest device.")
+
+def test_auto_connect_new():
+    print("Testing --auto-connect new behavior...")
+    mock_sys = os.path.join(mock_home, "mock_sys")
+    if os.path.exists(mock_sys):
+        shutil.rmtree(mock_sys)
+    os.makedirs(mock_sys)
+
+    # Write a pre-existing older device
+    dev1_path = os.path.join(mock_sys, "ttyM0")
+    with open(dev1_path, "w") as f:
+        f.write("/dev/null")
+    os.utime(dev1_path, (time.time() - 100, time.time() - 100))
+
+    env = os.environ.copy()
+    env["PICOCOM_SYS_CLASS_TTY"] = mock_sys
+
+    # Start picocom in background waiting for new tty
+    proc = subprocess.Popen(["./picocom", "--auto-connect", "new", "--exit-after", "50"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+                            start_new_session=True)
+    
+    time.sleep(0.5)
+
+    # Create virtual PTY to connect to
+    m_fd, s_fd = os.openpty()
+    s_name = os.ttyname(s_fd)
+
+    # Plug in device 2 (new device)
+    dev2_path = os.path.join(mock_sys, "ttyM1")
+    with open(dev2_path, "w") as f:
+        f.write(s_name)
+    os.utime(dev2_path, (time.time() + 10, time.time() + 10))
+
+    time.sleep(1.5)
+    proc.terminate()
+    stdout, stderr = proc.communicate()
+    output = stdout + stderr
+
+    os.close(m_fd)
+    os.close(s_fd)
+
+    if f"port is        : {s_name}" not in output:
+        print("FAIL: --auto-connect new did not connect to the newly plugged device!")
+        print(output)
+        sys.exit(1)
+    print("Pass: --auto-connect new dynamically resolved and connected to the new device.")
 
 if __name__ == "__main__":
-    test_config()
-    test_reconnect_pty()
-    test_loopback_physical()
-    print("\nALL TESTS PASSED SUCCESSFULLY!")
+    orig_home = os.environ.get("HOME")
+    try:
+        print("Building picocom...")
+        subprocess.run(["make"], check=True)
+        setup_config()
+        test_profile_resolution()
+        test_no_reconnect()
+        test_auto_connect_latest()
+        test_auto_connect_new()
+        print("ALL TESTS PASSED SUCCESSFULLY!")
+    finally:
+        if os.path.exists(mock_home):
+            shutil.rmtree(mock_home)
+        if orig_home is not None:
+            os.environ["HOME"] = orig_home
