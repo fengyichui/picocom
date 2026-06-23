@@ -1914,14 +1914,14 @@ loop(void)
                 n = read(tty_fd, &buff_rd, sizeof(buff_rd));
             } while (n < 0 && errno == EINTR);
             if (n == 0) {
-                if ( opts.reconnect ) {
+                if ( ! opts.no_reconnect ) {
                     return LE_RECONNECT;
                 } else {
                     fatal("read from port failed: Device disconnected");
                 }
             } else if ( n < 0 ) {
                 if ( errno != EAGAIN && errno != EWOULDBLOCK ) {
-                    if ( opts.reconnect ) {
+                    if ( ! opts.no_reconnect ) {
                         return LE_RECONNECT;
                     } else {
                         fatal("read from port failed: %s", strerror(errno));
@@ -1961,7 +1961,7 @@ loop(void)
                 if ( n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) {
                     /* No-op */
                 } else {
-                    if ( opts.reconnect ) {
+                    if ( ! opts.no_reconnect ) {
                         return LE_RECONNECT;
                     } else {
                         fatal("write to port failed: %s", strerror(errno));
@@ -3000,6 +3000,30 @@ main (int argc, char *argv[])
 
 reconnect_loop:
 
+    if (opts.auto_connect != AUTO_CONNECT_DIRECT) {
+        double start_time = 0.0;
+        if (opts.auto_connect == AUTO_CONNECT_NEW) {
+            struct serial_device_info devices[128];
+            int count = scan_serial_devices(devices, 128);
+            if (count > 0) {
+                int latest_idx = 0;
+                for (int i = 1; i < count; i++) {
+                    if (devices[i].creation_time > devices[latest_idx].creation_time) {
+                        latest_idx = i;
+                    }
+                }
+                start_time = devices[latest_idx].creation_time;
+            }
+        }
+        char *resolved = resolve_auto_connect_port(start_time);
+        if (resolved) {
+            if (opts.port) free(opts.port);
+            opts.port = resolved;
+        } else {
+            fatal("Could not resolve auto-connect port");
+        }
+    }
+
     establish_signal_handlers();
 
     r = term_lib_init();
@@ -3020,7 +3044,7 @@ reconnect_loop:
             fatal("cannot open %s: %s", opts.log_filename, strerror(errno));
     }
 
-    if (opts.wait) {
+    if (!opts.no_reconnect && opts.auto_connect == AUTO_CONNECT_DIRECT) {
         if ((r = wait_for_file(opts.port)) < 0) {
             fatal("could not wait for %s to appear: %s", opts.port, strerror(-r));
         }
@@ -3028,7 +3052,7 @@ reconnect_loop:
 
     tty_fd = open(opts.port, O_RDWR | O_NONBLOCK | O_NOCTTY);
     if (tty_fd < 0) {
-        if (opts.reconnect && ler == LE_RECONNECT) { // errno==ENODEV
+        if (!opts.no_reconnect) {
             pinfo("Error: cannot open %s: %s\r\n", opts.port, strerror(errno));
             pinfo("Retry ...\r\n");
             sleep(1);
@@ -3146,7 +3170,7 @@ reconnect_loop:
     pinfo("\r\n");
     pinfo("Terminating...\r\n");
 
-    if (opts.reconnect && ler == LE_RECONNECT) {
+    if (!opts.no_reconnect && ler == LE_RECONNECT) {
         pinfo("\r\npicocom: Port disconnected. Reconnecting...\r\n");
         if (tty_fd >= 0) {
             term_erase(tty_fd);

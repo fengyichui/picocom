@@ -29,6 +29,11 @@ baudrate = 57600
         print("Building picocom...")
         subprocess.run(["make"], check=True)
 
+        # Touch dummy files to prevent picocom from blocking on wait_for_file
+        for dummy in ["/tmp/ttyV0", "/tmp/ttyV1"]:
+            with open(dummy, "w") as fd_dummy:
+                pass
+
         # 1. Test profile name resolution
         p = subprocess.run(["./picocom", "--exit-after", "10", "rpi3"], capture_output=True, text=True)
         output = p.stdout + p.stderr
@@ -57,6 +62,9 @@ baudrate = 57600
         print("Pass: Explicit command line port takes priority over default config.")
 
     finally:
+        for dummy in ["/tmp/ttyV0", "/tmp/ttyV1"]:
+            if os.path.exists(dummy):
+                os.remove(dummy)
         shutil.rmtree(mock_home)
         if orig_home is not None:
             os.environ["HOME"] = orig_home
@@ -71,7 +79,7 @@ def test_reconnect_pty():
 
     # Start picocom with reconnect in background
     proc = subprocess.Popen(
-        ["./picocom", "--reconnect", slave_name],
+        ["./picocom", slave_name],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -84,26 +92,32 @@ def test_reconnect_pty():
     time.sleep(0.5)
 
     # Simulate disconnect by closing PTY
-    print("Closing PTY to trigger disconnect...")
+    print("Closing PTY to trigger disconnect...", flush=True)
     os.close(master_fd)
     os.close(slave_fd)
+    print("PTY closed, sleeping 1.5s...", flush=True)
     time.sleep(1.5)
 
+    print("Terminating picocom process...", flush=True)
     proc.terminate()
     try:
+        print("Calling communicate with timeout=2...", flush=True)
         stdout_content, stderr_content = proc.communicate(timeout=2)
     except subprocess.TimeoutExpired:
+        print("Communicate timed out! Killing process...", flush=True)
         proc.kill()
+        print("Calling communicate again...", flush=True)
         stdout_content, stderr_content = proc.communicate()
 
+    print("Checking output...", flush=True)
     all_output = stdout_content + stderr_content
 
     if "Port disconnected. Reconnecting" not in all_output:
-        print("FAIL: Reconnect message not found in picocom output!")
-        print("Picocom output:")
-        print(all_output)
+        print("FAIL: Reconnect message not found in picocom output!", flush=True)
+        print("Picocom output:", flush=True)
+        print(all_output, flush=True)
         sys.exit(1)
-    print("Pass: Disconnect detected and logged in stderr.")
+    print("Pass: Disconnect detected and logged in stderr.", flush=True)
 
 def test_loopback_physical():
     port = "/dev/ttyACM0"
