@@ -2976,6 +2976,7 @@ reconnect_loop:
     if (opts.reconnect && ler == LE_RECONNECT) {
         pinfo("\r\npicocom: Port disconnected. Reconnecting...\r\n");
         if (tty_fd >= 0) {
+            term_erase(tty_fd);
             close(tty_fd);
             tty_fd = -1;
         }
