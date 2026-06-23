@@ -2821,6 +2821,10 @@ main (int argc, char *argv[])
 
     parse_args(argc, argv);
 
+#ifdef LINENOISE
+    init_history();
+#endif
+
 reconnect_loop:
 
     establish_signal_handlers();
@@ -2925,10 +2929,6 @@ reconnect_loop:
         close(STI);
     }
 
-#ifdef LINENOISE
-    init_history();
-#endif
-
     /* Allocate output buffer with initial size */
     tty_q.buff = calloc(TTY_Q_SZ_MIN, sizeof(*tty_q.buff));
     if ( ! tty_q.buff )
@@ -2947,11 +2947,6 @@ reconnect_loop:
                 fatal("initstring too long!");
             }
         }
-    }
-    /* Free initstirng, no longer needed */
-    if ( opts.initstring ) {
-        free(opts.initstring);
-        opts.initstring = NULL;
     }
 
 #ifndef NO_HELP
@@ -2984,7 +2979,15 @@ reconnect_loop:
             close(tty_fd);
             tty_fd = -1;
         }
-        term_reset(STI);
+        if (log_fd >= 0) {
+            close(log_fd);
+            log_fd = -1;
+        }
+        if (tty_q.buff) {
+            free(tty_q.buff);
+            tty_q.buff = NULL;
+        }
+        term_remove(STI);
 #ifdef UUCP_LOCK_DIR
         uucp_unlock();
 #endif
