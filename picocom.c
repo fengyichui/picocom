@@ -2245,6 +2245,13 @@ static void
 parse_args(int argc, char *argv[])
 {
     int r;
+    const char *profile = NULL;
+
+    optind = 1;
+    if (argc > 1 && argv[argc - 1][0] != '-') {
+        profile = argv[argc - 1];
+    }
+    parse_config_file(profile);
 
     static struct option longOptions[] =
     {
@@ -2519,17 +2526,22 @@ parse_args(int argc, char *argv[])
     /* --exit overrides --exit-after */
     if ( opts.exit ) opts.exit_after = -1;
 
-    if ( (argc - optind) < 1) {
-        fprintf(stderr, "No port given\n");
-        fprintf(stderr, "Run with '--help'.\n");
-        exit(EXIT_FAILURE);
-    }
-    opts.port = strdup(argv[argc-1]);
-    if ( ! opts.port ) {
-        fprintf(stderr, "Out of memory\n");
-        exit(EXIT_FAILURE);
+    if ( (argc - optind) < 1 ) {
+        if ( ! opts.port ) {
+            fprintf(stderr, "No port given\n");
+            fprintf(stderr, "Run with '--help'.\n");
+            exit(EXIT_FAILURE);
+        }
     } else {
-        opts.port = autocomplete_common_ports(opts.port);
+        if ( ! opts.port ) {
+            opts.port = strdup(argv[argc-1]);
+            if ( ! opts.port ) {
+                fprintf(stderr, "Out of memory\n");
+                exit(EXIT_FAILURE);
+            } else {
+                opts.port = autocomplete_common_ports(opts.port);
+            }
+        }
     }
 
     if ( opts.quiet )
