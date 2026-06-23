@@ -2901,94 +2901,26 @@ set_dtr_rts (void)
 static int
 wait_for_file (const char *file)
 {
-#ifdef INOTIFY_SUPPORT
-    int r;
-    int inotify_fd = -1;
-    int watch_fd = -1;
-    struct pollfd inotify_poll;
-    char *dir;
-    char *filename;
-    char *file_copy;
-    unsigned timeout = UINT_MAX;
-
-    if (!access(file, F_OK)) {
-        return (0);
-    }
-
-    /* File not found, need to wait for it to appear */
-
-    inotify_fd = inotify_init1(IN_NONBLOCK);
-    if (inotify_fd == -1) {
-        return (-errno);
-    }
-
-    dir = strdup(file);
-    dirname(dir);
-
-    watch_fd = inotify_add_watch(inotify_fd, dir, IN_CREATE);
-    if (watch_fd == -1) {
-        fd_printf(STE, "failed to add inotify watch for %s (%s)",
-              file, strerror(errno));
-        r = -errno;
-        goto cleanup;
-    }
-
-    inotify_poll.fd = inotify_fd;
-    inotify_poll.events = POLLIN;
-
-    file_copy = strdup(file);
-    /* GNU's basename does not modify the original string, unlike dirname */
-    filename = basename(file_copy);
-
+    int timeout = 1000;
     fd_printf(STO, "Waiting for %s...\r\n", file);
-    while (1) {
-        r = poll(&inotify_poll, 1, -1);
-        if (r == -1) {
-            /* Something went wrong */
-            r = -errno;
-            goto cleanup_all;
-        } else if (r > 0 && inotify_poll.revents & POLLIN) {
-            char buf[1024];
-            size_t offset = 0;
-            const struct inotify_event *event;
-
-            /*
-             * A file has been created in the path, check if it's the
-             * one we want.
-             */
-
-            /* Read all events */
-            while ((r = read(inotify_fd, buf, sizeof(buf))) > 0) {
-                /* Iterate through all events read */
-                do {
-                    event = (const struct inotify_event *)(buf + offset);
-                    offset += sizeof(*event) + event->len;
-                    if (!strcmp(filename, event->name)) {
-                        goto found;
-                    }
-                } while (offset < r);
+    while (!sig_exit) {
+        if (access(file, F_OK) == 0) {
+            /* Wait until udev has setup the permissions */
+            while (access(file, W_OK | R_OK) != 0) {
+                usleep(10000); // 10ms
+                if (sig_exit) {
+                    return -EINTR;
+                }
+                if (--timeout <= 0) {
+                    return -EACCES;
+                }
             }
+            fd_printf(STO, "Found %s\r\n", file);
+            return 0;
         }
+        usleep(500000); // 500ms
     }
-found:
-    /* Wait until udev has setup the permissions */
-    while (access(file, W_OK | R_OK)) {
-        if (!--timeout) {
-            /* Took too long - maybe we don't have permission? */
-            r = -EACCES;
-            goto cleanup_all;
-        }
-    }
-    fd_printf(STO, "Found %s\r\n", file);
-    r = 0;
-cleanup_all:
-    free(file_copy);
-cleanup:
-    free(dir);
-    close(inotify_fd);
-    return r;
-#endif
-    return 0;
+    return -EINTR;
 }
 
 int
