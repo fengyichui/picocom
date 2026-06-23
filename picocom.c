@@ -1908,7 +1908,11 @@ loop(void)
                 n = read(tty_fd, &buff_rd, sizeof(buff_rd));
             } while (n < 0 && errno == EINTR);
             if (n == 0) {
-                return LE_RECONNECT;
+                if ( opts.reconnect ) {
+                    return LE_RECONNECT;
+                } else {
+                    fatal("read from port failed: Device disconnected");
+                }
             } else if ( n < 0 ) {
                 if ( errno != EAGAIN && errno != EWOULDBLOCK ) {
                     if ( opts.reconnect ) {
