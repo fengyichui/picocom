@@ -8,16 +8,16 @@ import tempfile
 
 def test_config():
     print("--- Test 1: Config Parsing & Override ---")
-    # Backup existing home config
-    home = os.environ.get("HOME", "/home/liqiang")
+    orig_home = os.environ.get("HOME")
     mock_home = tempfile.mkdtemp()
     os.environ["HOME"] = mock_home
-    config_dir = os.path.join(mock_home, ".config", "picocom")
-    os.makedirs(config_dir, exist_ok=True)
-    config_path = os.path.join(config_dir, "config")
-    
-    with open(config_path, "w") as f:
-        f.write("""
+    try:
+        config_dir = os.path.join(mock_home, ".config", "picocom")
+        os.makedirs(config_dir, exist_ok=True)
+        config_path = os.path.join(config_dir, "config")
+        
+        with open(config_path, "w") as f:
+            f.write("""
 [default]
 baudrate = 115200
 
@@ -26,38 +26,42 @@ device = /tmp/ttyV0
 baudrate = 57600
 """)
 
-    # Compile first
-    print("Building picocom...")
-    subprocess.run(["make"], check=True)
+        print("Building picocom...")
+        subprocess.run(["make"], check=True)
 
-    # 1. Test profile name resolution
-    p = subprocess.run(["./picocom", "--exit-after", "10", "rpi3"], capture_output=True, text=True)
-    output = p.stdout + p.stderr
-    if "port is        : /tmp/ttyV0" not in output:
-        print("FAIL: Profile port name not resolved!")
-        sys.exit(1)
-    if "baudrate is    : 57600" not in output:
-        print("FAIL: Profile baudrate not resolved!")
-        sys.exit(1)
-    print("Pass: Profile name and settings resolved.")
+        # 1. Test profile name resolution
+        p = subprocess.run(["./picocom", "--exit-after", "10", "rpi3"], capture_output=True, text=True)
+        output = p.stdout + p.stderr
+        if "port is        : /tmp/ttyV0" not in output:
+            print("FAIL: Profile port name not resolved!")
+            sys.exit(1)
+        if "baudrate is    : 57600" not in output:
+            print("FAIL: Profile baudrate not resolved!")
+            sys.exit(1)
+        print("Pass: Profile name and settings resolved.")
 
-    # 2. Test command line override
-    p = subprocess.run(["./picocom", "--exit-after", "10", "-b", "9600", "rpi3"], capture_output=True, text=True)
-    output = p.stdout + p.stderr
-    if "baudrate is    : 9600" not in output:
-        print("FAIL: Command line baudrate override failed!")
-        sys.exit(1)
-    print("Pass: Command line overrides profile settings.")
+        # 2. Test command line override
+        p = subprocess.run(["./picocom", "--exit-after", "10", "-b", "9600", "rpi3"], capture_output=True, text=True)
+        output = p.stdout + p.stderr
+        if "baudrate is    : 9600" not in output:
+            print("FAIL: Command line baudrate override failed!")
+            sys.exit(1)
+        print("Pass: Command line overrides profile settings.")
 
-    # 3. Test direct port overrides default device config
-    p = subprocess.run(["./picocom", "--exit-after", "10", "/tmp/ttyV1"], capture_output=True, text=True)
-    output = p.stdout + p.stderr
-    if "port is        : /tmp/ttyV1" not in output:
-        print("FAIL: Explicit command line port was overridden by config default!")
-        sys.exit(1)
-    print("Pass: Explicit command line port takes priority over default config.")
+        # 3. Test direct port overrides default device config
+        p = subprocess.run(["./picocom", "--exit-after", "10", "/tmp/ttyV1"], capture_output=True, text=True)
+        output = p.stdout + p.stderr
+        if "port is        : /tmp/ttyV1" not in output:
+            print("FAIL: Explicit command line port was overridden by config default!")
+            sys.exit(1)
+        print("Pass: Explicit command line port takes priority over default config.")
 
-    shutil.rmtree(mock_home)
+    finally:
+        shutil.rmtree(mock_home)
+        if orig_home is not None:
+            os.environ["HOME"] = orig_home
+        else:
+            del os.environ["HOME"]
 
 def test_reconnect_pty():
     print("--- Test 2: Auto-Reconnect (PTY) ---")
