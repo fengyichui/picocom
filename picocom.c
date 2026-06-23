@@ -2112,114 +2112,41 @@ static void
 trim_space(char *str)
 {
     char *end;
-    if (!str) return;
-
-    // Trim leading space
     char *start = str;
-    while (*start && isspace((unsigned char)*start)) {
+    while (*start == ' ' || *start == '\t' || *start == '\r' || *start == '\n') {
         start++;
     }
     if (start != str) {
         memmove(str, start, strlen(start) + 1);
     }
-
-    // Trim trailing space
     end = str + strlen(str) - 1;
-    while (end >= str && isspace((unsigned char)*end)) {
+    while (end >= str && (*end == ' ' || *end == '\t' || *end == '\r' || *end == '\n')) {
         *end = '\0';
         end--;
     }
 }
 
 static void
-apply_config_item(const char *key, char *val)
+apply_config_item(const char *key, const char *val)
 {
-    if (strcmp(key, "port") == 0) {
+    if (strcasecmp(key, "device") == 0) {
         if (opts.port) free(opts.port);
         opts.port = strdup(val);
-    } else if (strcmp(key, "baud") == 0) {
+        if (!opts.port) fatal("out of memory");
+    } else if (strcasecmp(key, "baudrate") == 0) {
         opts.baud = atoi(val);
-    } else if (strcmp(key, "flow") == 0) {
-        if (val[0] == 'X' || val[0] == 'x' || val[0] == 'S' || val[0] == 's') {
-            opts.flow = FC_XONXOFF;
-        } else if (val[0] == 'H' || val[0] == 'h') {
-            opts.flow = FC_RTSCTS;
-        } else if (val[0] == 'N' || val[0] == 'n') {
-            opts.flow = FC_NONE;
-        }
-    } else if (strcmp(key, "parity") == 0) {
-        if (val[0] == 'e' || val[0] == 'E') {
-            opts.parity = P_EVEN;
-        } else if (val[0] == 'o' || val[0] == 'O') {
-            opts.parity = P_ODD;
-        } else if (val[0] == 'n' || val[0] == 'N') {
-            opts.parity = P_NONE;
-        }
-    } else if (strcmp(key, "databits") == 0) {
+    } else if (strcasecmp(key, "flow") == 0) {
+        if (strcasecmp(val, "hard") == 0) opts.flow = FC_RTSCTS;
+        else if (strcasecmp(val, "soft") == 0) opts.flow = FC_XONXOFF;
+        else opts.flow = FC_NONE;
+    } else if (strcasecmp(key, "parity") == 0) {
+        if (strcasecmp(val, "even") == 0) opts.parity = P_EVEN;
+        else if (strcasecmp(val, "odd") == 0) opts.parity = P_ODD;
+        else opts.parity = P_NONE;
+    } else if (strcasecmp(key, "databits") == 0) {
         opts.databits = atoi(val);
-    } else if (strcmp(key, "stopbits") == 0) {
+    } else if (strcasecmp(key, "stopbits") == 0) {
         opts.stopbits = atoi(val);
-    } else if (strcmp(key, "echo") == 0) {
-        opts.lecho = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "noinit") == 0) {
-        opts.noinit = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "noreset") == 0) {
-        opts.noreset = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "hangup") == 0) {
-        opts.hangup = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "nolock") == 0) {
-#if defined (UUCP_LOCK_DIR) || defined (USE_FLOCK)
-        opts.nolock = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-#endif
-    } else if (strcmp(key, "escape") == 0) {
-        opts.escape = CKEY(val[0]);
-    } else if (strcmp(key, "noescape") == 0) {
-        opts.noescape = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "send-cmd") == 0 || strcmp(key, "send_cmd") == 0) {
-        strncpy(opts.send_cmd, val, sizeof(opts.send_cmd));
-        opts.send_cmd[sizeof(opts.send_cmd) - 1] = '\0';
-    } else if (strcmp(key, "receive-cmd") == 0 || strcmp(key, "receive_cmd") == 0) {
-        strncpy(opts.receive_cmd, val, sizeof(opts.receive_cmd));
-        opts.receive_cmd[sizeof(opts.receive_cmd) - 1] = '\0';
-    } else if (strcmp(key, "imap") == 0) {
-        int map = parse_map(val);
-        if (map >= 0) opts.imap = map;
-    } else if (strcmp(key, "omap") == 0) {
-        int map = parse_map(val);
-        if (map >= 0) opts.omap = map;
-    } else if (strcmp(key, "emap") == 0) {
-        int map = parse_map(val);
-        if (map >= 0) opts.emap = map;
-    } else if (strcmp(key, "logfile") == 0 || strcmp(key, "log_filename") == 0) {
-        if (opts.log_filename) free(opts.log_filename);
-        opts.log_filename = strdup(val);
-    } else if (strcmp(key, "initstring") == 0) {
-        if (opts.initstring) free(opts.initstring);
-        opts.initstring = strdup(val);
-    } else if (strcmp(key, "exit-after") == 0 || strcmp(key, "exit_after") == 0) {
-        opts.exit_after = atoi(val);
-    } else if (strcmp(key, "exit") == 0) {
-        opts.exit = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "lower-rts") == 0 || strcmp(key, "lower_rts") == 0) {
-        opts.lower_rts = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "lower-dtr") == 0 || strcmp(key, "lower_dtr") == 0) {
-        opts.lower_dtr = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "raise-rts") == 0 || strcmp(key, "raise_rts") == 0) {
-        opts.raise_rts = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "raise-dtr") == 0 || strcmp(key, "raise_dtr") == 0) {
-        opts.raise_dtr = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "quiet") == 0) {
-        opts.quiet = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-    } else if (strcmp(key, "wait") == 0) {
-#ifdef INOTIFY_SUPPORT
-        opts.wait = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-#endif
-    } else if (strcmp(key, "reconnect") == 0) {
-#ifdef INOTIFY_SUPPORT
-        opts.reconnect = (strcmp(val, "yes") == 0 || strcmp(val, "true") == 0 || atoi(val) != 0);
-#endif
-    } else if (strcmp(key, "tx-delay") == 0 || strcmp(key, "tx_delay") == 0) {
-        opts.txdelay.tv_nsec = atoi(val);
     }
 }
 
@@ -2261,6 +2188,11 @@ parse_config_file(const char *profile)
             char *val = eq + 1;
             trim_space(key);
             trim_space(val);
+            char *sc = strchr(val, ';');
+            if (sc) *sc = '\0';
+            char *hc = strchr(val, '#');
+            if (hc) *hc = '\0';
+            trim_space(val);
             apply_config_item(key, val);
         }
     }
@@ -2294,6 +2226,11 @@ parse_config_file(const char *profile)
                 char *key = line;
                 char *val = eq + 1;
                 trim_space(key);
+                trim_space(val);
+                char *sc = strchr(val, ';');
+                if (sc) *sc = '\0';
+                char *hc = strchr(val, '#');
+                if (hc) *hc = '\0';
                 trim_space(val);
                 apply_config_item(key, val);
             }
