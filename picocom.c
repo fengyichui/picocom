@@ -218,6 +218,12 @@ print_map (int flags)
 
 /**********************************************************************/
 
+enum auto_connect_e {
+    AUTO_CONNECT_DIRECT = 0,
+    AUTO_CONNECT_NEW,
+    AUTO_CONNECT_LATEST
+};
+
 struct picocom_options {
     char *port;
     int baud;
@@ -248,8 +254,8 @@ struct picocom_options {
     int raise_rts;
     int raise_dtr;
     int quiet;
-    int wait;
-    int reconnect;
+    enum auto_connect_e auto_connect;
+    int no_reconnect;
     struct timespec txdelay;
 } opts = {
     .port = NULL,
@@ -281,8 +287,8 @@ struct picocom_options {
     .raise_rts = 0,
     .raise_dtr = 0,
     .quiet = 0,
-    .wait = 1,
-    .reconnect = 1,
+    .auto_connect = AUTO_CONNECT_DIRECT,
+    .no_reconnect = 0,
     .txdelay = { 0, 0 },
 };
 
