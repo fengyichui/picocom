@@ -1910,8 +1910,13 @@ loop(void)
             if (n == 0) {
                 return LE_RECONNECT;
             } else if ( n < 0 ) {
-                if ( errno != EAGAIN && errno != EWOULDBLOCK )
-                    fatal("read from port failed: %s", strerror(errno));
+                if ( errno != EAGAIN && errno != EWOULDBLOCK ) {
+                    if ( opts.reconnect ) {
+                        return LE_RECONNECT;
+                    } else {
+                        fatal("read from port failed: %s", strerror(errno));
+                    }
+                }
             } else {
                 int i;
                 char *bmp = &buff_map[0];
@@ -1942,8 +1947,17 @@ loop(void)
                     n = write(tty_fd, tty_q.buff, sz);
                 }
             } while ( n < 0 && errno == EINTR );
-            if ( n <= 0 )
-                fatal("write to port failed: %s", strerror(errno));
+            if ( n <= 0 ) {
+                if ( n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ) {
+                    /* No-op */
+                } else {
+                    if ( opts.reconnect ) {
+                        return LE_RECONNECT;
+                    } else {
+                        fatal("write to port failed: %s", strerror(errno));
+                    }
+                }
+            }
             if ( opts.lecho && opts.log_filename )
                 if ( writen_ni(log_fd, tty_q.buff, n) < n )
                     fatal("write to logfile failed: %s", strerror(errno));
