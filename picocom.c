@@ -2087,17 +2087,22 @@ show_usage(char *name)
 
 /**********************************************************************/
 
-static char *get_config_path(void)
+static char *
+get_config_path(void)
 {
     static char path[1024];
     const char *xdg = getenv("XDG_CONFIG_HOME");
-    if (xdg && xdg[0] != '\0') {
-        snprintf(path, sizeof(path), "%s/picocom/config", xdg);
+    int r;
+
+    if (xdg && xdg[0] == '/') {
+        r = snprintf(path, sizeof(path), "%s/picocom/config", xdg);
     } else {
         const char *home = getenv("HOME");
-        if (!home) return NULL;
-        snprintf(path, sizeof(path), "%s/.config/picocom/config", home);
+        if (!home || home[0] != '/') return NULL;
+        r = snprintf(path, sizeof(path), "%s/.config/picocom/config", home);
     }
+
+    if (r < 0 || (size_t)r >= sizeof(path)) return NULL;
     return path;
 }
 
