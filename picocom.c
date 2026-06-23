@@ -2171,6 +2171,16 @@ apply_config_item(const char *key, const char *val)
         opts.databits = atoi(val);
     } else if (strcasecmp(key, "stopbits") == 0) {
         opts.stopbits = atoi(val);
+    } else if (strcasecmp(key, "auto-connect") == 0) {
+        if (strcasecmp(val, "new") == 0) opts.auto_connect = AUTO_CONNECT_NEW;
+        else if (strcasecmp(val, "latest") == 0) opts.auto_connect = AUTO_CONNECT_LATEST;
+        else opts.auto_connect = AUTO_CONNECT_DIRECT;
+    } else if (strcasecmp(key, "no-reconnect") == 0) {
+        if (strcasecmp(val, "true") == 0 || strcasecmp(val, "yes") == 0 || strcmp(val, "1") == 0) {
+            opts.no_reconnect = 1;
+        } else {
+            opts.no_reconnect = 0;
+        }
     }
 }
 
