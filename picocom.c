@@ -2200,6 +2200,63 @@ scan_serial_devices(struct serial_device_info *devices, int max_devices)
     return count;
 }
 
+static char *
+resolve_auto_connect_port(double start_time)
+{
+    struct serial_device_info devices[128];
+    int count;
+    int i;
+
+    if (opts.auto_connect == AUTO_CONNECT_LATEST) {
+        count = scan_serial_devices(devices, 128);
+        if (count > 0) {
+            int latest_idx = 0;
+            for (i = 1; i < count; i++) {
+                if (devices[i].creation_time > devices[latest_idx].creation_time) {
+                    latest_idx = i;
+                }
+            }
+            return strdup(devices[latest_idx].path);
+        }
+        
+        if (!opts.no_reconnect) {
+            pinfo("Waiting for latest tty device to appear...\r\n");
+            while (1) {
+                count = scan_serial_devices(devices, 128);
+                if (count > 0) {
+                    int latest_idx = 0;
+                    for (i = 1; i < count; i++) {
+                        if (devices[i].creation_time > devices[latest_idx].creation_time) {
+                            latest_idx = i;
+                        }
+                    }
+                    return strdup(devices[latest_idx].path);
+                }
+                usleep(500000);
+            }
+        }
+    } else if (opts.auto_connect == AUTO_CONNECT_NEW) {
+        pinfo("Waiting for new tty device to appear...\r\n");
+        while (1) {
+            count = scan_serial_devices(devices, 128);
+            int latest_idx = -1;
+            for (i = 0; i < count; i++) {
+                if (devices[i].creation_time > start_time) {
+                    if (latest_idx == -1 || devices[i].creation_time > devices[latest_idx].creation_time) {
+                        latest_idx = i;
+                    }
+                }
+            }
+            if (latest_idx != -1) {
+                return strdup(devices[latest_idx].path);
+            }
+            usleep(500000);
+        }
+    }
+
+    return NULL;
+}
+
 /**********************************************************************/
 
 static char *
