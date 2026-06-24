@@ -405,6 +405,43 @@ color_fd_printf(int fd, const char *format, ...)
     return len;
 }
 
+static int
+check_exit_keys(void)
+{
+    unsigned char c;
+    int n;
+    static int esc_state = 0;
+
+    if (opts.exit) return 0;
+    if (!isatty(STI)) return 0;
+
+    fd_set rdset;
+    struct timeval tv = {0, 0};
+    FD_ZERO(&rdset);
+    FD_SET(STI, &rdset);
+
+    int r = select(STI + 1, &rdset, NULL, NULL, &tv);
+    if (r > 0 && FD_ISSET(STI, &rdset)) {
+        n = read(STI, &c, 1);
+        if (n > 0) {
+            if (esc_state == 0) {
+                if (!opts.noescape && c == opts.escape) {
+                    esc_state = 1;
+                }
+            } else {
+                if (c == KEY_EXIT || c == KEY_QUIT) {
+                    if (c == KEY_QUIT) {
+                        opts.noreset = 1;
+                    }
+                    return 1;
+                }
+                esc_state = 0;
+            }
+        }
+    }
+    return 0;
+}
+
 #define fd_printf(...) color_fd_printf(__VA_ARGS__)
 
 /**********************************************************************/
@@ -2201,6 +2238,26 @@ show_usage(char *name)
     printf("  nrmhex : map normal ASCII chars --> hex\n");
     printf("<?> indicates the equivalent short option.\n");
     printf("Short options are prefixed by \"-\" instead of by \"--\".\n");
+
+    printf("\nConfiguration File:\n");
+    printf("  Location: ~/.config/picocom/config (or $XDG_CONFIG_HOME/picocom/config)\n");
+    printf("  Format:\n");
+    printf("    [default]\n");
+    printf("    baudrate = 115200\n");
+    printf("    flow = hard | soft | none             (default: none)\n");
+    printf("    parity = even | odd | none            (default: none)\n");
+    printf("    databits = 5 | 6 | 7 | 8              (default: 8)\n");
+    printf("    stopbits = 1 | 2                      (default: 1)\n");
+    printf("    auto-connect = new | latest | direct  (default: direct)\n");
+    printf("    no-reconnect = true | false           (default: false)\n");
+    printf("    color = 0..255 | bold | none          (default: bold)\n");
+    printf("\n");
+    printf("    [my_profile]\n");
+    printf("    device = /dev/ttyUSB0\n");
+    printf("    baudrate = 115200\n");
+    printf("\n");
+    printf("  Usage:\n");
+    printf("    Run 'picocom <profile>' to connect using configured profile settings.\n");
 #else /* defined NO_HELP */
     printf("Help disabled.\n");
 #endif /* of NO_HELP */
@@ -2330,7 +2387,13 @@ resolve_auto_connect_port(double start_time)
                     }
                     return strdup(devices[latest_idx].path);
                 }
-                usleep(500000);
+                for (int s = 0; s < 50; s++) {
+                    if (check_exit_keys() || sig_exit) {
+                        sig_exit = 1;
+                        return NULL;
+                    }
+                    usleep(10000);
+                }
             }
         }
     } else if (opts.auto_connect == AUTO_CONNECT_NEW) {
@@ -2348,7 +2411,13 @@ resolve_auto_connect_port(double start_time)
             if (latest_idx != -1) {
                 return strdup(devices[latest_idx].path);
             }
-            usleep(500000);
+            for (int s = 0; s < 50; s++) {
+                if (check_exit_keys() || sig_exit) {
+                    sig_exit = 1;
+                    return NULL;
+                }
+                usleep(10000);
+            }
         }
     }
 
@@ -3039,21 +3108,48 @@ wait_for_file (const char *file)
     int timeout = 1000;
     fd_printf(STO, "Waiting for %s...\r\n", file);
     while (!sig_exit) {
-        if (access(file, F_OK) == 0) {
-            /* Wait until udev has setup the permissions */
-            while (access(file, W_OK | R_OK) != 0) {
-                usleep(10000); // 10ms
-                if (sig_exit) {
-                    return -EINTR;
-                }
-                if (--timeout <= 0) {
-                    return -EACCES;
-                }
-            }
+        if (check_exit_keys()) {
+            sig_exit = 1;
+            return -EINTR;
+        }
+        
+        int fd = open(file, O_RDWR | O_NONBLOCK | O_NOCTTY);
+        if (fd >= 0) {
+            close(fd);
             fd_printf(STO, "Found %s\r\n", file);
             return 0;
+        } else {
+            if (errno == EACCES) {
+                /* Wait until udev has setup the permissions */
+                while (1) {
+                    fd = open(file, O_RDWR | O_NONBLOCK | O_NOCTTY);
+                    if (fd >= 0) {
+                        close(fd);
+                        fd_printf(STO, "Found %s\r\n", file);
+                        return 0;
+                    }
+                    if (errno != EACCES) {
+                        break;
+                    }
+                    usleep(10000); // 10ms
+                    if (check_exit_keys() || sig_exit) {
+                        sig_exit = 1;
+                        return -EINTR;
+                    }
+                    if (--timeout <= 0) {
+                        return -EACCES;
+                    }
+                }
+            }
         }
-        usleep(500000); // 500ms
+        
+        for (int s = 0; s < 50; s++) {
+            if (check_exit_keys() || sig_exit) {
+                sig_exit = 1;
+                return -EINTR;
+            }
+            usleep(10000);
+        }
     }
     return -EINTR;
 }
@@ -3073,6 +3169,29 @@ main (int argc, char *argv[])
 #endif
 
 reconnect_loop:
+
+    establish_signal_handlers();
+
+    r = term_lib_init();
+    if ( r < 0 )
+        fatal("term_lib_init failed: %s", term_strerror(term_errno, errno));
+
+    /* Set STDIN to raw mode early so we can capture Ctrl-A + Ctrl-X during waits */
+    if ( ! opts.exit ) {
+        if ( isatty(STI) ) {
+            r = term_add(STI);
+            if ( r < 0 && term_errno != TERM_EEXISTS )
+                fatal("failed to add I/O device: %s",
+                      term_strerror(term_errno, errno));
+            if ( r >= 0 ) {
+                term_set_raw(STI);
+                r = term_apply(STI, 0);
+                if ( r < 0 )
+                    fatal("failed to set I/O device to raw mode: %s",
+                          term_strerror(term_errno, errno));
+            }
+        }
+    }
 
     if (opts.auto_connect != AUTO_CONNECT_DIRECT) {
         double start_time = 0.0;
@@ -3094,6 +3213,11 @@ reconnect_loop:
             if (opts.port) free(opts.port);
             opts.port = resolved;
         } else {
+            if (sig_exit) {
+                pinfo("Terminating...\r\n");
+                cleanup(0, opts.noreset, opts.hangup);
+                exit(EXIT_SUCCESS);
+            }
             fatal("Could not resolve auto-connect port");
         }
     }
@@ -3102,12 +3226,6 @@ reconnect_loop:
         print_port_settings();
         first_time = 0;
     }
-
-    establish_signal_handlers();
-
-    r = term_lib_init();
-    if ( r < 0 )
-        fatal("term_lib_init failed: %s", term_strerror(term_errno, errno));
 
 #ifdef UUCP_LOCK_DIR
     if ( ! opts.nolock ) uucp_lockname(UUCP_LOCK_DIR, opts.port);
@@ -3125,6 +3243,11 @@ reconnect_loop:
 
     if (!opts.no_reconnect && opts.auto_connect == AUTO_CONNECT_DIRECT) {
         if ((r = wait_for_file(opts.port)) < 0) {
+            if (sig_exit) {
+                pinfo("Terminating...\r\n");
+                cleanup(0, opts.noreset, opts.hangup);
+                exit(EXIT_SUCCESS);
+            }
             fatal("could not wait for %s to appear: %s", opts.port, strerror(-r));
         }
     }
@@ -3190,14 +3313,16 @@ reconnect_loop:
     if ( ! opts.exit ) {
         if ( isatty(STI) ) {
             r = term_add(STI);
-            if ( r < 0 )
+            if ( r < 0 && term_errno != TERM_EEXISTS )
                 fatal("failed to add I/O device: %s",
                       term_strerror(term_errno, errno));
-            term_set_raw(STI);
-            r = term_apply(STI, 0);
-            if ( r < 0 )
-                fatal("failed to set I/O device to raw mode: %s",
-                      term_strerror(term_errno, errno));
+            if ( r >= 0 ) {
+                term_set_raw(STI);
+                r = term_apply(STI, 0);
+                if ( r < 0 )
+                    fatal("failed to set I/O device to raw mode: %s",
+                          term_strerror(term_errno, errno));
+            }
         } else {
             pinfo("!! STDIN is not a TTY !! Continue anyway...\r\n");
         }

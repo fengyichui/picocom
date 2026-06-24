@@ -207,6 +207,32 @@ def test_color_options():
 
     print("Pass: Color options work as specified.")
 
+def test_wait_exit_key_sequence():
+    print("Testing Ctrl-A + Ctrl-X termination during wait...")
+    m_fd, s_fd = os.openpty()
+    proc = subprocess.Popen(["./picocom", "/tmp/non_existent_port"],
+                            stdin=s_fd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, start_new_session=True)
+    os.close(s_fd)
+    time.sleep(0.5)
+    os.write(m_fd, b"\x01\x18")
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        print("FAIL: picocom did not exit on Ctrl-A + Ctrl-X during wait!")
+        proc.kill()
+        os.close(m_fd)
+        sys.exit(1)
+        
+    stdout, stderr = proc.communicate()
+    os.close(m_fd)
+    output = stdout + stderr
+    if "Terminating..." not in output:
+        print("FAIL: Terminating message not found on Ctrl-A + Ctrl-X exit!")
+        print(output)
+        sys.exit(1)
+    print("Pass: Ctrl-A + Ctrl-X successfully terminates picocom during wait.")
+
 if __name__ == "__main__":
     orig_home = os.environ.get("HOME")
     try:
@@ -218,6 +244,7 @@ if __name__ == "__main__":
         test_auto_connect_latest()
         test_auto_connect_new()
         test_color_options()
+        test_wait_exit_key_sequence()
         print("ALL TESTS PASSED SUCCESSFULLY!")
     finally:
         if os.path.exists(mock_home):
