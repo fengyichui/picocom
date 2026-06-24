@@ -67,6 +67,11 @@
 
 /**********************************************************************/
 
+enum color_e {
+    COLOR_NONE = -1,
+    COLOR_BOLD = 256
+};
+
 /* parity modes names */
 const char *parity_str[] = {
     [P_NONE] = "none",
@@ -257,11 +262,13 @@ struct picocom_options {
     enum auto_connect_e auto_connect;
     int no_reconnect;
     struct timespec txdelay;
+    int color;
 } opts = {
     .port = NULL,
     .baud = 115200,
     .flow = FC_NONE,
     .parity = P_NONE,
+    .color = COLOR_BOLD,
     .databits = 8,
     .stopbits = 1,
     .lecho = 0,
@@ -339,6 +346,70 @@ int tty_write_sz;
 /**********************************************************************/
 
 static int
+parse_color(const char *arg)
+{
+    if (strcasecmp(arg, "none") == 0) {
+        return COLOR_NONE;
+    } else if (strcasecmp(arg, "bold") == 0) {
+        return COLOR_BOLD;
+    } else if (strcasecmp(arg, "list") == 0) {
+        return -2;
+    } else {
+        char *ep;
+        long val = strtol(arg, &ep, 10);
+        if (ep && *ep == '\0' && val >= 0 && val <= 255) {
+            return (int)val;
+        }
+    }
+    return -3;
+}
+
+static void
+print_color_list(void)
+{
+    int i;
+    printf("Available color values:\n");
+    printf("  %-10s : %s\n", "none", "disable color");
+    printf("  %-10s : %s\n", "bold", "default bold styling");
+    printf("  %-10s : %s\n", "0..255", "ANSI 256-color palette (shown below)\n");
+    printf("\n256-color palette:\n");
+    for (i = 0; i < 256; i++) {
+        printf("\x1b[38;5;%dm%3d\x1b[0m%c", i, i, (i % 16 == 15) ? '\n' : ' ');
+    }
+}
+
+static int
+color_fd_printf(int fd, const char *format, ...)
+{
+    va_list args;
+    int len;
+
+    if (opts.color != COLOR_NONE) {
+        if (opts.color == COLOR_BOLD) {
+            writen_ni(fd, "\x1b[1m", 4);
+        } else if (opts.color >= 0 && opts.color <= 255) {
+            char color_seq[32];
+            int seq_len = snprintf(color_seq, sizeof(color_seq), "\x1b[38;5;%dm", opts.color);
+            writen_ni(fd, color_seq, seq_len);
+        }
+    }
+
+    va_start(args, format);
+    len = fd_vprintf(fd, format, args);
+    va_end(args);
+
+    if (opts.color != COLOR_NONE) {
+        writen_ni(fd, "\x1b[0m", 4);
+    }
+
+    return len;
+}
+
+#define fd_printf(...) color_fd_printf(__VA_ARGS__)
+
+/**********************************************************************/
+
+static int
 pinfo(const char *format, ...)
 {
     va_list args;
@@ -347,9 +418,21 @@ pinfo(const char *format, ...)
     if ( opts.quiet ) {
         return 0;
     }
+    if (opts.color != COLOR_NONE) {
+        if (opts.color == COLOR_BOLD) {
+            writen_ni(STO, "\x1b[1m", 4);
+        } else if (opts.color >= 0 && opts.color <= 255) {
+            char color_seq[32];
+            int seq_len = snprintf(color_seq, sizeof(color_seq), "\x1b[38;5;%dm", opts.color);
+            writen_ni(STO, color_seq, seq_len);
+        }
+    }
     va_start(args, format);
     len = fd_vprintf(STO, format, args);
     va_end(args);
+    if (opts.color != COLOR_NONE) {
+        writen_ni(STO, "\x1b[0m", 4);
+    }
 
     return len;
 }
@@ -1027,11 +1110,25 @@ fatal (const char *format, ...)
 {
     va_list args;
 
-    fd_printf(STE, "\r\nFATAL: ");
+    if (opts.color != COLOR_NONE) {
+        if (opts.color == COLOR_BOLD) {
+            writen_ni(STE, "\x1b[1m", 4);
+        } else if (opts.color >= 0 && opts.color <= 255) {
+            char color_seq[32];
+            int seq_len = snprintf(color_seq, sizeof(color_seq), "\x1b[38;5;%dm", opts.color);
+            writen_ni(STE, color_seq, seq_len);
+        }
+    }
+
+    writen_ni(STE, "\r\nFATAL: ", 9);
     va_start(args, format);
     fd_vprintf(STE, format, args);
     va_end(args);
-    fd_printf(STE, "\r\n");
+    writen_ni(STE, "\r\n", 2);
+
+    if (opts.color != COLOR_NONE) {
+        writen_ni(STE, "\x1b[0m", 4);
+    }
 
     cleanup(0 /* drain */, opts.noreset, opts.hangup);
 
@@ -2084,6 +2181,7 @@ show_usage(char *name)
     printf("  --<a>uto-connect new | latest | direct (default: direct)\n");
     printf("  --no-reconnect\n");
 #endif
+    printf("  --color 0..255|bold|none|list (default: bold)\n");
     printf("  --<q>uiet\n");
     printf("  --<h>elp\n");
     printf("<map> is a comma-separated list of one or more of:\n");
@@ -2329,6 +2427,11 @@ apply_config_item(const char *key, const char *val)
         } else {
             opts.no_reconnect = 0;
         }
+    } else if (strcasecmp(key, "color") == 0) {
+        int parsed = parse_color(val);
+        if (parsed >= -1) {
+            opts.color = parsed;
+        }
     }
 }
 
@@ -2446,6 +2549,17 @@ print_port_settings(void)
         return;
 
 #ifndef NO_HELP
+    fflush(stdout);
+    if (opts.color != COLOR_NONE) {
+        if (opts.color == COLOR_BOLD) {
+            writen_ni(STO, "\x1b[1m", 4);
+        } else if (opts.color >= 0 && opts.color <= 255) {
+            char color_seq[32];
+            int seq_len = snprintf(color_seq, sizeof(color_seq), "\x1b[38;5;%dm", opts.color);
+            writen_ni(STO, color_seq, seq_len);
+        }
+    }
+
     printf("picocom v%s\r\n", VERSION_STR);
     printf("\r\n");
     printf("port is        : %s\r\n", opts.port ? opts.port : "(null)");
@@ -2489,6 +2603,10 @@ print_port_settings(void)
     printf("exit is        : %s\r\n", opts.exit ? "yes" : "no");
     printf("\r\n");
     fflush(stdout);
+
+    if (opts.color != COLOR_NONE) {
+        writen_ni(STO, "\x1b[0m", 4);
+    }
 #endif /* of NO_HELP */
 }
 
@@ -2500,6 +2618,9 @@ parse_args(int argc, char *argv[])
     static int default_saved = 0;
 
     if (!default_saved) {
+        if (getenv("NO_COLOR") != NULL) {
+            opts.color = COLOR_NONE;
+        }
         opts_default = opts;
         default_saved = 1;
     }
@@ -2536,6 +2657,7 @@ parse_args(int argc, char *argv[])
         {"auto-connect", required_argument, 0, 'a'},
         {"no-reconnect", no_argument, 0, 5},
 #endif
+        {"color", required_argument, 0, 6},
         {"tx-delay", required_argument, 0, 'T'},
         {"quiet", no_argument, 0, 'q'},
         {"help", no_argument, 0, 'h'},
@@ -2780,6 +2902,19 @@ parse_args(int argc, char *argv[])
             opts.no_reconnect = 1;
             break;
 #endif
+        case 6: {
+            int parsed = parse_color(optarg);
+            if (parsed == -2) {
+                print_color_list();
+                exit(EXIT_SUCCESS);
+            } else if (parsed >= -1) {
+                opts.color = parsed;
+            } else {
+                fprintf(stderr, "Invalid --color: %s (must be none, bold, list, or 0..255)\n", optarg);
+                r = -1;
+            }
+            break;
+        }
         case 'q':
             opts.quiet = 1;
             break;
@@ -3092,10 +3227,9 @@ reconnect_loop:
 
 #ifndef NO_HELP
     if ( ! opts.quiet ) {
-        printf("RTS is         : %s level\r\n", RTS_STR);
-        printf("DTR is         : %s level\r\n", DTR_STR);
-        printf("\r\n");
-        fflush(stdout);
+        pinfo("RTS is         : %s level\r\n", RTS_STR);
+        pinfo("DTR is         : %s level\r\n", DTR_STR);
+        pinfo("\r\n");
     }
 #endif
 

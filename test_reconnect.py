@@ -152,6 +152,61 @@ def test_auto_connect_new():
         sys.exit(1)
     print("Pass: --auto-connect new dynamically resolved and connected to the new device.")
 
+def test_color_options():
+    print("Testing color options...")
+    
+    # 1. Test --color list
+    p = subprocess.run(["./picocom", "--color", "list"], capture_output=True, text=True)
+    output = p.stdout + p.stderr
+    if "Available color values:" not in output or "256-color palette:" not in output:
+        print("FAIL: --color list did not print color info!")
+        print(output)
+        sys.exit(1)
+        
+    # 2. Test --color none (should NOT contain escape codes for coloring)
+    p = subprocess.run(["./picocom", "--no-reconnect", "--color", "none", "/tmp/non_existent_port"], capture_output=True, text=True)
+    output = p.stdout + p.stderr
+    if "\x1b[1m" in output or "\x1b[38;5;" in output or "\x1b[0m" in output:
+        print("FAIL: --color none contains color escape sequences!")
+        print(repr(output))
+        sys.exit(1)
+            
+    # 3. Test --color bold (default)
+    p = subprocess.run(["./picocom", "--no-reconnect", "--color", "bold", "/tmp/non_existent_port"], capture_output=True, text=True)
+    output = p.stdout + p.stderr
+    if "\x1b[1m" not in output or "\x1b[0m" not in output:
+        print("FAIL: --color bold does not contain bold escape sequences!")
+        print(repr(output))
+        sys.exit(1)
+        
+    # 4. Test --color 12
+    p = subprocess.run(["./picocom", "--no-reconnect", "--color", "12", "/tmp/non_existent_port"], capture_output=True, text=True)
+    output = p.stdout + p.stderr
+    if "\x1b[38;5;12m" not in output or "\x1b[0m" not in output:
+        print("FAIL: --color 12 does not contain correct color escape sequences!")
+        print(repr(output))
+        sys.exit(1)
+
+    # 5. Test NO_COLOR environment variable support
+    env = os.environ.copy()
+    env["NO_COLOR"] = "1"
+    p = subprocess.run(["./picocom", "--no-reconnect", "/tmp/non_existent_port"], capture_output=True, text=True, env=env)
+    output = p.stdout + p.stderr
+    if "\x1b[1m" in output or "\x1b[38;5;" in output or "\x1b[0m" in output:
+        print("FAIL: NO_COLOR=1 was set, but output contains color escape sequences!")
+        print(repr(output))
+        sys.exit(1)
+        
+    # 6. Test NO_COLOR overridden by explicit --color bold
+    p = subprocess.run(["./picocom", "--no-reconnect", "--color", "bold", "/tmp/non_existent_port"], capture_output=True, text=True, env=env)
+    output = p.stdout + p.stderr
+    if "\x1b[1m" not in output or "\x1b[0m" not in output:
+        print("FAIL: NO_COLOR=1 was overridden by --color bold, but escape sequences are missing!")
+        print(repr(output))
+        sys.exit(1)
+
+    print("Pass: Color options work as specified.")
+
 if __name__ == "__main__":
     orig_home = os.environ.get("HOME")
     try:
@@ -162,9 +217,11 @@ if __name__ == "__main__":
         test_no_reconnect()
         test_auto_connect_latest()
         test_auto_connect_new()
+        test_color_options()
         print("ALL TESTS PASSED SUCCESSFULLY!")
     finally:
         if os.path.exists(mock_home):
             shutil.rmtree(mock_home)
         if orig_home is not None:
             os.environ["HOME"] = orig_home
+
