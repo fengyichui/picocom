@@ -7,6 +7,7 @@ import subprocess
 mock_home = os.path.expanduser("~/mock_home")
 baudrate = 57600
 
+
 def setup_config():
     os.makedirs(os.path.join(mock_home, ".config/picocom"), exist_ok=True)
     config_path = os.path.join(mock_home, ".config/picocom/config")
@@ -23,25 +24,67 @@ baudrate = 115200
 
 def test_profile_resolution():
     print("Testing profile resolution...")
-    for dummy in ["/tmp/ttyV0", "/tmp/ttyV1"]:
-        with open(dummy, "w") as fd_dummy:
-            pass
+    m_fd, s_fd = os.openpty()
+    s_name = os.ttyname(s_fd)
+    
+    # Update config file to use s_name
+    os.makedirs(os.path.join(mock_home, ".config/picocom"), exist_ok=True)
+    config_path = os.path.join(mock_home, ".config/picocom/config")
+    with open(config_path, "w") as f:
+        f.write(f"""
+[default]
+baudrate = 57600
+
+[rpi3]
+device = {s_name}
+baudrate = 115200
+""")
+
     try:
-        p = subprocess.run(["./picocom", "--exit-after", "10", "rpi3"], capture_output=True, text=True)
-        output = p.stdout + p.stderr
-        if "port is        : /tmp/ttyV0" not in output:
-            print("FAIL: Profile port name not resolved!")
+        m_fd_in, s_fd_in = os.openpty()
+        import struct
+        import fcntl
+        import termios
+        fcntl.ioctl(m_fd_in, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 150, 0, 0))
+        proc = subprocess.Popen(["./picocom", "rpi3"],
+                                stdin=s_fd_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
+        os.close(s_fd_in)
+        time.sleep(0.5)
+        # Send C-a C-h
+        os.write(m_fd_in, b"\x01\x08")
+        time.sleep(0.5)
+        # Send C-a C-x
+        os.write(m_fd_in, b"\x01\x18")
+        
+        try:
+            proc.wait(timeout=2.0)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            os.close(m_fd_in)
+            os.close(m_fd)
+            os.close(s_fd)
+            print("FAIL: picocom did not exit after C-a C-x!")
+            sys.exit(1)
+            
+        stdout, stderr = proc.communicate()
+        os.close(m_fd_in)
+        os.close(m_fd)
+        os.close(s_fd)
+        output = stdout + stderr
+        
+        if f"port is        : {s_name}" not in output:
+            print("FAIL: Profile port name not resolved in side-by-side help!")
             print(output)
             sys.exit(1)
         if "baudrate is    : 115200" not in output:
-            print("FAIL: Profile baudrate not resolved!")
+            print("FAIL: Profile baudrate not resolved in side-by-side help!")
             print(output)
             sys.exit(1)
-        print("Pass: Profile resolution matches config.")
+        print("Pass: Profile resolution matches config in side-by-side help.")
     finally:
-        for dummy in ["/tmp/ttyV0", "/tmp/ttyV1"]:
-            if os.path.exists(dummy):
-                os.remove(dummy)
+        # Reset setup_config() so other tests have correct default settings
+        setup_config()
 
 def test_no_reconnect():
     print("Testing --no-reconnect behavior...")
@@ -75,7 +118,6 @@ def test_auto_connect_latest():
     dev1_path = os.path.join(mock_sys, "ttyM0")
     with open(dev1_path, "w") as f:
         f.write("/dev/null")
-    # Make dev1_path older in stat
     os.utime(dev1_path, (time.time() - 100, time.time() - 100))
 
     # Device 2: newer (mapped to s_name PTY)
@@ -87,17 +129,39 @@ def test_auto_connect_latest():
     env = os.environ.copy()
     env["PICOCOM_SYS_CLASS_TTY"] = mock_sys
 
-    proc = subprocess.Popen(["./picocom", "--auto-connect", "latest", "--exit-after", "50"],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
-                            start_new_session=True)
-    
-    time.sleep(1.0)
-    proc.terminate()
-    stdout, stderr = proc.communicate()
-    output = stdout + stderr
+    m_fd_in, s_fd_in = os.openpty()
+    import struct
+    import fcntl
+    import termios
+    fcntl.ioctl(m_fd_in, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 150, 0, 0))
 
+    proc = subprocess.Popen(["./picocom", "--auto-connect", "latest"],
+                            stdin=s_fd_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=env, start_new_session=True)
+    os.close(s_fd_in)
+    time.sleep(1.0)
+    
+    # Send C-a C-h
+    os.write(m_fd_in, b"\x01\x08")
+    time.sleep(0.5)
+    # Send C-a C-x
+    os.write(m_fd_in, b"\x01\x18")
+    
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        os.close(m_fd_in)
+        os.close(m_fd)
+        os.close(s_fd)
+        print("FAIL: --auto-connect latest did not exit after C-a C-x!")
+        sys.exit(1)
+        
+    stdout, stderr = proc.communicate()
+    os.close(m_fd_in)
     os.close(m_fd)
     os.close(s_fd)
+    output = stdout + stderr
 
     if f"port is        : {s_name}" not in output:
         print("FAIL: --auto-connect latest did not connect to the newest device!")
@@ -121,11 +185,17 @@ def test_auto_connect_new():
     env = os.environ.copy()
     env["PICOCOM_SYS_CLASS_TTY"] = mock_sys
 
+    m_fd_in, s_fd_in = os.openpty()
+    import struct
+    import fcntl
+    import termios
+    fcntl.ioctl(m_fd_in, termios.TIOCSWINSZ, struct.pack('HHHH', 24, 150, 0, 0))
+
     # Start picocom in background waiting for new tty
-    proc = subprocess.Popen(["./picocom", "--auto-connect", "new", "--exit-after", "50"],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
-                            start_new_session=True)
-    
+    proc = subprocess.Popen(["./picocom", "--auto-connect", "new"],
+                            stdin=s_fd_in, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env=env, start_new_session=True)
+    os.close(s_fd_in)
     time.sleep(0.5)
 
     # Create virtual PTY to connect to
@@ -139,12 +209,28 @@ def test_auto_connect_new():
     os.utime(dev2_path, (time.time() + 10, time.time() + 10))
 
     time.sleep(1.5)
-    proc.terminate()
+    
+    # Send C-a C-h
+    os.write(m_fd_in, b"\x01\x08")
+    time.sleep(0.5)
+    # Send C-a C-x
+    os.write(m_fd_in, b"\x01\x18")
+    
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        os.close(m_fd_in)
+        os.close(m_fd)
+        os.close(s_fd)
+        print("FAIL: --auto-connect new did not exit after C-a C-x!")
+        sys.exit(1)
+        
     stdout, stderr = proc.communicate()
-    output = stdout + stderr
-
+    os.close(m_fd_in)
     os.close(m_fd)
     os.close(s_fd)
+    output = stdout + stderr
 
     if f"port is        : {s_name}" not in output:
         print("FAIL: --auto-connect new did not connect to the newly plugged device!")

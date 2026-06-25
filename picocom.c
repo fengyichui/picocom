@@ -33,6 +33,7 @@
 #include <stdbool.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sys/ioctl.h>
 #include <fcntl.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -208,18 +209,6 @@ parse_map (char *s)
     return flags;
 }
 
-#ifndef NO_HELP
-static void
-print_map (int flags)
-{
-    int i;
-
-    for (i = 0; i < M_NFLAGS; i++)
-        if ( flags & (1 << i) )
-            printf("%s,", map_names[i].name);
-    printf("\r\n");
-}
-#endif
 
 /**********************************************************************/
 
@@ -1506,58 +1495,184 @@ show_status (int quiet)
 /**********************************************************************/
 
 static void
+format_map (char *buf, size_t size, int flags)
+{
+    int i;
+    size_t len = 0;
+    buf[0] = '\0';
+    for (i = 0; i < M_NFLAGS; i++) {
+        if ( flags & (1 << i) ) {
+            int written = snprintf(buf + len, size - len, "%s,", map_names[i].name);
+            if (written > 0) {
+                len += written;
+            }
+        }
+    }
+}
+
+static int
+visual_width(const char *s)
+{
+    int len = 0;
+    while (*s) {
+        if ((unsigned char)s[0] == 0xe2 && (unsigned char)s[1] == 0x94 && (unsigned char)s[2] == 0x94) {
+            len += 1;
+            s += 3;
+        } else {
+            len += 1;
+            s += 1;
+        }
+    }
+    return len;
+}
+
+static void
 show_keys()
 {
 #ifndef NO_HELP
+    char left[30][80];
+    int left_len = 0;
+    char right[30][256];
+    int right_len = 0;
+    int cols = 80;
+    int i;
+
+#ifdef TIOCGWINSZ
+    struct winsize w;
+    if (ioctl(STO, TIOCGWINSZ, &w) == 0 && w.ws_col > 0) {
+        cols = w.ws_col;
+    } else if (ioctl(STI, TIOCGWINSZ, &w) == 0 && w.ws_col > 0) {
+        cols = w.ws_col;
+    }
+#endif
+
+    snprintf(left[left_len++], 80, "*** Picocom commands (all prefixed by [C-%c])", KEYC(opts.escape));
+    left[left_len++][0] = '\0';
+    snprintf(left[left_len++], 80, "*** [C-%c] : Exit picocom", KEYC(KEY_EXIT));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Exit without resetting serial port", KEYC(KEY_QUIT));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Set baudrate", KEYC(KEY_BAUD));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Increase baudrate (baud-up)", KEYC(KEY_BAUD_UP));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Decrease baudrate (baud-down)", KEYC(KEY_BAUD_DN));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Change number of databits", KEYC(KEY_BITS));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Change number of stopbits", KEYC(KEY_STOP));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Change flow-control mode", KEYC(KEY_FLOW));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Change parity mode", KEYC(KEY_PARITY));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Pulse DTR", KEYC(KEY_PULSE));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Toggle DTR", KEYC(KEY_TOG_DTR));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Toggle RTS", KEYC(KEY_TOG_RTS));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Send break", KEYC(KEY_BREAK));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Toggle timestamp", KEYC(KEY_TIMESTAMP));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Toggle local echo", KEYC(KEY_LECHO));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Write hex (11 AA FF, 11AAFF, 11:AA:FF, ...", KEYC(KEY_HEX));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Write string (abc\\n, \\x11\\xAA\\xFF)", KEYC(KEY_WRITE));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Send file", KEYC(KEY_SEND));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Receive file", KEYC(KEY_RECEIVE));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Show port settings", KEYC(KEY_STATUS));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Show this message", KEYC(KEY_HELP));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Separator", KEYC(KEY_SEP));
+    snprintf(left[left_len++], 80, "*** [C-%c] : Command", KEYC(KEY_CMD));
+    snprintf(left[left_len++], 80, "            \xe2\x94\x94 pwm rts/dtr [stop/freq_hz] [high_ratio(1/2)]");
+
+    snprintf(right[right_len++], 256, "port is        : %s", opts.port ? opts.port : "(null)");
+    snprintf(right[right_len++], 256, "flowcontrol    : %s", flow_str[opts.flow]);
+    snprintf(right[right_len++], 256, "baudrate is    : %d", opts.baud);
+    snprintf(right[right_len++], 256, "parity is      : %s", parity_str[opts.parity]);
+    snprintf(right[right_len++], 256, "databits are   : %d", opts.databits);
+    snprintf(right[right_len++], 256, "stopbits are   : %d", opts.stopbits);
+    snprintf(right[right_len++], 256, "txdelay is     : %ld ns", opts.txdelay.tv_nsec);
+    if ( opts.noescape ) {
+        snprintf(right[right_len++], 256, "escape is      : none");
+    } else {
+        snprintf(right[right_len++], 256, "escape is      : C-%c", KEYC(opts.escape));
+    }
+    snprintf(right[right_len++], 256, "local echo is  : %s", opts.lecho ? "yes" : "no");
+    snprintf(right[right_len++], 256, "noinit is      : %s", opts.noinit ? "yes" : "no");
+    snprintf(right[right_len++], 256, "noreset is     : %s", opts.noreset ? "yes" : "no");
+    snprintf(right[right_len++], 256, "hangup is      : %s", opts.hangup ? "yes" : "no");
+#if defined (UUCP_LOCK_DIR) || defined (USE_FLOCK)
+    snprintf(right[right_len++], 256, "nolock is      : %s", opts.nolock ? "yes" : "no");
+#endif
+    snprintf(right[right_len++], 256, "send_cmd is    : %s",
+             (opts.send_cmd[0] == '\0') ? "disabled" : opts.send_cmd);
+    snprintf(right[right_len++], 256, "receive_cmd is : %s",
+             (opts.receive_cmd[0] == '\0') ? "disabled" : opts.receive_cmd);
+
+    char map_buf[128];
+    format_map(map_buf, sizeof(map_buf), opts.imap);
+    snprintf(right[right_len++], 256, "imap is        : %s", map_buf);
+    format_map(map_buf, sizeof(map_buf), opts.omap);
+    snprintf(right[right_len++], 256, "omap is        : %s", map_buf);
+    format_map(map_buf, sizeof(map_buf), opts.emap);
+    snprintf(right[right_len++], 256, "emap is        : %s", map_buf);
+
+    snprintf(right[right_len++], 256, "logfile is     : %s", opts.log_filename ? opts.log_filename : "none");
+    if ( opts.initstring ) {
+        snprintf(right[right_len++], 256, "initstring len : %lu bytes",
+                 (unsigned long)strlen(opts.initstring));
+    } else {
+        snprintf(right[right_len++], 256, "initstring     : none");
+    }
+    if (opts.exit_after < 0) {
+        snprintf(right[right_len++], 256, "exit_after is  : not set");
+    } else {
+        snprintf(right[right_len++], 256, "exit_after is  : %d ms", opts.exit_after);
+    }
+    snprintf(right[right_len++], 256, "exit is        : %s", opts.exit ? "yes" : "no");
+    right[right_len++][0] = '\0';
+    snprintf(right[right_len++], 256, "RTS is         : %s level", RTS_STR);
+    snprintf(right[right_len++], 256, "DTR is         : %s level", DTR_STR);
+
+    int max_len = (left_len > right_len) ? left_len : right_len;
+    int left_max = 0;
+    for (i = 0; i < left_len; i++) {
+        int w = visual_width(left[i]);
+        if (w > left_max) {
+            left_max = w;
+        }
+    }
+    int align_col = left_max + 4;
+
     fd_printf(STO, "\r\n");
-    fd_printf(STO, "*** Picocom commands (all prefixed by [C-%c])\r\n",
-              KEYC(opts.escape));
-    fd_printf(STO, "\r\n");
-    fd_printf(STO, "*** [C-%c] : Exit picocom\r\n",
-              KEYC(KEY_EXIT));
-    fd_printf(STO, "*** [C-%c] : Exit without resetting serial port\r\n",
-              KEYC(KEY_QUIT));
-    fd_printf(STO, "*** [C-%c] : Set baudrate\r\n",
-              KEYC(KEY_BAUD));
-    fd_printf(STO, "*** [C-%c] : Increase baudrate (baud-up)\r\n",
-              KEYC(KEY_BAUD_UP));
-    fd_printf(STO, "*** [C-%c] : Decrease baudrate (baud-down)\r\n",
-              KEYC(KEY_BAUD_DN));;
-    fd_printf(STO, "*** [C-%c] : Change number of databits\r\n",
-              KEYC(KEY_BITS));
-    fd_printf(STO, "*** [C-%c] : Change number of stopbits\r\n",
-              KEYC(KEY_STOP));
-    fd_printf(STO, "*** [C-%c] : Change flow-control mode\r\n",
-              KEYC(KEY_FLOW));
-    fd_printf(STO, "*** [C-%c] : Change parity mode\r\n",
-              KEYC(KEY_PARITY));
-    fd_printf(STO, "*** [C-%c] : Pulse DTR\r\n",
-              KEYC(KEY_PULSE));
-    fd_printf(STO, "*** [C-%c] : Toggle DTR\r\n",
-              KEYC(KEY_TOG_DTR));
-    fd_printf(STO, "*** [C-%c] : Toggle RTS\r\n",
-              KEYC(KEY_TOG_RTS));
-    fd_printf(STO, "*** [C-%c] : Send break\r\n",
-              KEYC(KEY_BREAK));
-    fd_printf(STO, "*** [C-%c] : Toggle timestamp\r\n",
-              KEYC(KEY_TIMESTAMP));
-    fd_printf(STO, "*** [C-%c] : Toggle local echo\r\n",
-              KEYC(KEY_LECHO));
-    fd_printf(STO, "*** [C-%c] : Write hex (11 AA FF, 11AAFF, 11:AA:FF, ...\r\n",
-              KEYC(KEY_HEX));
-    fd_printf(STO, "*** [C-%c] : Write string (abc\\n, \\x11\\xAA\\xFF)\r\n",
-              KEYC(KEY_WRITE));
-    fd_printf(STO, "*** [C-%c] : Send file\r\n",
-              KEYC(KEY_SEND));
-    fd_printf(STO, "*** [C-%c] : Receive file\r\n",
-              KEYC(KEY_RECEIVE));
-    fd_printf(STO, "*** [C-%c] : Show port settings\r\n",
-              KEYC(KEY_STATUS));
-    fd_printf(STO, "*** [C-%c] : Show this message\r\n",
-              KEYC(KEY_HELP));
-    fd_printf(STO, "*** [C-%c] : Separator\r\n",
-              KEYC(KEY_SEP));
-    cmd_help();
+    for (i = 0; i < max_len; i++) {
+        char combined[512] = {0};
+        
+        if (i < left_len) {
+            strcpy(combined, left[i]);
+            int v_w = visual_width(left[i]);
+            int padding = align_col - v_w;
+            if (padding < 0) padding = 0;
+            int cur_len = strlen(combined);
+            memset(combined + cur_len, ' ', padding);
+            combined[cur_len + padding] = '\0';
+        } else {
+            memset(combined, ' ', align_col);
+            combined[align_col] = '\0';
+        }
+        
+        if (i < right_len) {
+            strcat(combined, right[i]);
+        }
+        
+        int vis_w = 0;
+        int truncate_idx = 0;
+        while (combined[truncate_idx] != '\0') {
+            unsigned char c1 = combined[truncate_idx];
+            unsigned char c2 = combined[truncate_idx + 1];
+            unsigned char c3 = combined[truncate_idx + 2];
+            int char_len = 1;
+            if (c1 == 0xe2 && c2 == 0x94 && c3 == 0x94) {
+                char_len = 3;
+            }
+            if (vis_w + 1 > cols) {
+                break;
+            }
+            vis_w += 1;
+            truncate_idx += char_len;
+        }
+        combined[truncate_idx] = '\0';
+        
+        fd_printf(STO, "%s\r\n", combined);
+    }
     fd_printf(STO, "\r\n");
 #else /* defined NO_HELP */
     fd_printf(STO, "*** Help is disabled.\r\n");
@@ -2612,73 +2727,6 @@ parse_config_file(const char *profile)
 
 /**********************************************************************/
 
-static void
-print_port_settings(void)
-{
-    if ( opts.quiet )
-        return;
-
-#ifndef NO_HELP
-    fflush(stdout);
-    if (opts.color != COLOR_NONE) {
-        if (opts.color == COLOR_BOLD) {
-            writen_ni(STO, "\x1b[1m", 4);
-        } else if (opts.color >= 0 && opts.color <= 255) {
-            char color_seq[32];
-            int seq_len = snprintf(color_seq, sizeof(color_seq), "\x1b[38;5;%dm", opts.color);
-            writen_ni(STO, color_seq, seq_len);
-        }
-    }
-
-    printf("picocom v%s\r\n", VERSION_STR);
-    printf("\r\n");
-    printf("port is        : %s\r\n", opts.port ? opts.port : "(null)");
-    printf("flowcontrol    : %s\r\n", flow_str[opts.flow]);
-    printf("baudrate is    : %d\r\n", opts.baud);
-    printf("parity is      : %s\r\n", parity_str[opts.parity]);
-    printf("databits are   : %d\r\n", opts.databits);
-    printf("stopbits are   : %d\r\n", opts.stopbits);
-    printf("txdelay is     : %ld ns\r\n", opts.txdelay.tv_nsec);
-    if ( opts.noescape ) {
-        printf("escape is      : none\r\n");
-    } else {
-        printf("escape is      : C-%c\r\n", KEYC(opts.escape));
-    }
-    printf("local echo is  : %s\r\n", opts.lecho ? "yes" : "no");
-    printf("noinit is      : %s\r\n", opts.noinit ? "yes" : "no");
-    printf("noreset is     : %s\r\n", opts.noreset ? "yes" : "no");
-    printf("hangup is      : %s\r\n", opts.hangup ? "yes" : "no");
-#if defined (UUCP_LOCK_DIR) || defined (USE_FLOCK)
-    printf("nolock is      : %s\r\n", opts.nolock ? "yes" : "no");
-#endif
-    printf("send_cmd is    : %s\r\n",
-           (opts.send_cmd[0] == '\0') ? "disabled" : opts.send_cmd);
-    printf("receive_cmd is : %s\r\n",
-           (opts.receive_cmd[0] == '\0') ? "disabled" : opts.receive_cmd);
-    printf("imap is        : "); print_map(opts.imap);
-    printf("omap is        : "); print_map(opts.omap);
-    printf("emap is        : "); print_map(opts.emap);
-    printf("logfile is     : %s\r\n", opts.log_filename ? opts.log_filename : "none");
-    if ( opts.initstring ) {
-        printf("initstring len : %lu bytes\r\n",
-               (unsigned long)strlen(opts.initstring));
-    } else {
-        printf("initstring     : none\r\n");
-    }
-    if (opts.exit_after < 0) {
-        printf("exit_after is  : not set\r\n");
-    } else {
-        printf("exit_after is  : %d ms\r\n", opts.exit_after);
-    }
-    printf("exit is        : %s\r\n", opts.exit ? "yes" : "no");
-    printf("\r\n");
-    fflush(stdout);
-
-    if (opts.color != COLOR_NONE) {
-        writen_ni(STO, "\x1b[0m", 4);
-    }
-#endif /* of NO_HELP */
-}
 
 static void
 parse_args(int argc, char *argv[])
@@ -3183,7 +3231,6 @@ main (int argc, char *argv[])
     int xcode = EXIT_SUCCESS;
     int ler = LE_CMD;
     int r;
-    int first_time = 1;
 
     parse_args(argc, argv);
 
@@ -3245,10 +3292,6 @@ reconnect_loop:
         }
     }
 
-    if (first_time) {
-        print_port_settings();
-        first_time = 0;
-    }
 
 #ifdef UUCP_LOCK_DIR
     if ( ! opts.nolock ) uucp_lockname(UUCP_LOCK_DIR, opts.port);
@@ -3372,14 +3415,6 @@ reconnect_loop:
             }
         }
     }
-
-#ifndef NO_HELP
-    if ( ! opts.quiet ) {
-        pinfo("RTS is         : %s level\r\n", RTS_STR);
-        pinfo("DTR is         : %s level\r\n", DTR_STR);
-        pinfo("\r\n");
-    }
-#endif
 
 #ifndef NO_HELP
     if ( ! opts.noescape ) {
