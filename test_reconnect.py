@@ -233,6 +233,20 @@ def test_wait_exit_key_sequence():
         sys.exit(1)
     print("Pass: Ctrl-A + Ctrl-X successfully terminates picocom during wait.")
 
+def test_version_option():
+    print("Testing --version option...")
+    p = subprocess.run(["./picocom", "--version"], capture_output=True, text=True)
+    output = p.stdout + p.stderr
+    if p.returncode != 0:
+        print(f"FAIL: --version exited with non-zero code {p.returncode}!")
+        print(output)
+        sys.exit(1)
+    if "picocom version" not in output:
+        print("FAIL: --version did not output version info!")
+        print(output)
+        sys.exit(1)
+    print("Pass: --version option prints version info and exits successfully.")
+
 if __name__ == "__main__":
     orig_home = os.environ.get("HOME")
     try:
@@ -245,6 +259,7 @@ if __name__ == "__main__":
         test_auto_connect_new()
         test_color_options()
         test_wait_exit_key_sequence()
+        test_version_option()
         print("ALL TESTS PASSED SUCCESSFULLY!")
     finally:
         if os.path.exists(mock_home):

@@ -2220,6 +2220,7 @@ show_usage(char *name)
 #endif
     printf("  --color 0..255|bold|none|list (default: bold)\n");
     printf("  --<q>uiet\n");
+    printf("  --version\n");
     printf("  --<h>elp\n");
     printf("<map> is a comma-separated list of one or more of:\n");
     printf("  crlf : map CR --> LF\n");
@@ -2729,6 +2730,7 @@ parse_args(int argc, char *argv[])
         {"color", required_argument, 0, 6},
         {"tx-delay", required_argument, 0, 'T'},
         {"quiet", no_argument, 0, 'q'},
+        {"version", no_argument, 0, 7},
         {"help", no_argument, 0, 'h'},
         {0, 0, 0, 0}
     };
@@ -2984,6 +2986,9 @@ parse_args(int argc, char *argv[])
             }
             break;
         }
+        case 7:
+            printf("picocom version %s\n", VERSION_STR);
+            exit(EXIT_SUCCESS);
         case 'q':
             opts.quiet = 1;
             break;
