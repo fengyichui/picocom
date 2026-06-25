@@ -1546,31 +1546,31 @@ show_keys()
     }
 #endif
 
-    snprintf(left[left_len++], 80, "* Commands (all prefixed by [C-%c])", KEYC(opts.escape));
-    snprintf(left[left_len++], 80, "* [C-%c] Exit picocom", KEYC(KEY_EXIT));
-    snprintf(left[left_len++], 80, "* [C-%c] Exit without resetting serial port", KEYC(KEY_QUIT));
-    snprintf(left[left_len++], 80, "* [C-%c] Set baudrate", KEYC(KEY_BAUD));
-    snprintf(left[left_len++], 80, "* [C-%c] Increase baudrate (baud-up)", KEYC(KEY_BAUD_UP));
-    snprintf(left[left_len++], 80, "* [C-%c] Decrease baudrate (baud-down)", KEYC(KEY_BAUD_DN));
-    snprintf(left[left_len++], 80, "* [C-%c] Change number of databits", KEYC(KEY_BITS));
-    snprintf(left[left_len++], 80, "* [C-%c] Change number of stopbits", KEYC(KEY_STOP));
-    snprintf(left[left_len++], 80, "* [C-%c] Change flow-control mode", KEYC(KEY_FLOW));
-    snprintf(left[left_len++], 80, "* [C-%c] Change parity mode", KEYC(KEY_PARITY));
-    snprintf(left[left_len++], 80, "* [C-%c] Pulse DTR", KEYC(KEY_PULSE));
-    snprintf(left[left_len++], 80, "* [C-%c] Toggle DTR", KEYC(KEY_TOG_DTR));
-    snprintf(left[left_len++], 80, "* [C-%c] Toggle RTS", KEYC(KEY_TOG_RTS));
-    snprintf(left[left_len++], 80, "* [C-%c] Send break", KEYC(KEY_BREAK));
-    snprintf(left[left_len++], 80, "* [C-%c] Toggle timestamp", KEYC(KEY_TIMESTAMP));
-    snprintf(left[left_len++], 80, "* [C-%c] Toggle local echo", KEYC(KEY_LECHO));
-    snprintf(left[left_len++], 80, "* [C-%c] Write hex (11 AA FF, 11AAFF, 11:AA:FF, ...", KEYC(KEY_HEX));
-    snprintf(left[left_len++], 80, "* [C-%c] Write string (abc\\n, \\x11\\xAA\\xFF)", KEYC(KEY_WRITE));
-    snprintf(left[left_len++], 80, "* [C-%c] Send file", KEYC(KEY_SEND));
-    snprintf(left[left_len++], 80, "* [C-%c] Receive file", KEYC(KEY_RECEIVE));
-    snprintf(left[left_len++], 80, "* [C-%c] Show port settings", KEYC(KEY_STATUS));
-    snprintf(left[left_len++], 80, "* [C-%c] Show this message", KEYC(KEY_HELP));
-    snprintf(left[left_len++], 80, "* [C-%c] Separator", KEYC(KEY_SEP));
-    snprintf(left[left_len++], 80, "* [C-%c] Command", KEYC(KEY_CMD));
-    snprintf(left[left_len++], 80, "        \xe2\x94\x94 pwm rts/dtr [stop/freq_hz] [high_ratio(1/2)]");
+    snprintf(left[left_len++], 80, "*** Commands (all prefixed by [C-%c])", KEYC(opts.escape));
+    snprintf(left[left_len++], 80, "*** [C-%c] Exit picocom", KEYC(KEY_EXIT));
+    snprintf(left[left_len++], 80, "*** [C-%c] Exit without resetting serial port", KEYC(KEY_QUIT));
+    snprintf(left[left_len++], 80, "*** [C-%c] Set baudrate", KEYC(KEY_BAUD));
+    snprintf(left[left_len++], 80, "*** [C-%c] Increase baudrate (baud-up)", KEYC(KEY_BAUD_UP));
+    snprintf(left[left_len++], 80, "*** [C-%c] Decrease baudrate (baud-down)", KEYC(KEY_BAUD_DN));
+    snprintf(left[left_len++], 80, "*** [C-%c] Change number of databits", KEYC(KEY_BITS));
+    snprintf(left[left_len++], 80, "*** [C-%c] Change number of stopbits", KEYC(KEY_STOP));
+    snprintf(left[left_len++], 80, "*** [C-%c] Change flow-control mode", KEYC(KEY_FLOW));
+    snprintf(left[left_len++], 80, "*** [C-%c] Change parity mode", KEYC(KEY_PARITY));
+    snprintf(left[left_len++], 80, "*** [C-%c] Pulse DTR", KEYC(KEY_PULSE));
+    snprintf(left[left_len++], 80, "*** [C-%c] Toggle DTR", KEYC(KEY_TOG_DTR));
+    snprintf(left[left_len++], 80, "*** [C-%c] Toggle RTS", KEYC(KEY_TOG_RTS));
+    snprintf(left[left_len++], 80, "*** [C-%c] Send break", KEYC(KEY_BREAK));
+    snprintf(left[left_len++], 80, "*** [C-%c] Toggle timestamp", KEYC(KEY_TIMESTAMP));
+    snprintf(left[left_len++], 80, "*** [C-%c] Toggle local echo", KEYC(KEY_LECHO));
+    snprintf(left[left_len++], 80, "*** [C-%c] Write hex (11 AA FF, 11AAFF, 11:AA:FF)", KEYC(KEY_HEX));
+    snprintf(left[left_len++], 80, "*** [C-%c] Write string (abc\\n, \\x11\\xAA\\xFF)", KEYC(KEY_WRITE));
+    snprintf(left[left_len++], 80, "*** [C-%c] Send file", KEYC(KEY_SEND));
+    snprintf(left[left_len++], 80, "*** [C-%c] Receive file", KEYC(KEY_RECEIVE));
+    snprintf(left[left_len++], 80, "*** [C-%c] Show port settings", KEYC(KEY_STATUS));
+    snprintf(left[left_len++], 80, "*** [C-%c] Show this message", KEYC(KEY_HELP));
+    snprintf(left[left_len++], 80, "*** [C-%c] Separator", KEYC(KEY_SEP));
+    snprintf(left[left_len++], 80, "*** [C-%c] Command", KEYC(KEY_CMD));
+    snprintf(left[left_len++], 80, "          \xe2\x94\x94 pwm rts/dtr [stop/hz] [duty(1/2)]");
 
     snprintf(right[right_len++], 256, "* Status");
     snprintf(right[right_len++], 256, "* port         %s", opts.port ? opts.port : "(null)");
@@ -1626,7 +1626,7 @@ show_keys()
             left_max = w;
         }
     }
-    int align_col = left_max + 4;
+    int align_col = left_max + 2;
 
     fd_printf(STO, "\r\n");
     for (i = 0; i < max_len; i++) {
