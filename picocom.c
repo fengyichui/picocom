@@ -3106,20 +3106,33 @@ static int
 wait_for_file (const char *file)
 {
     int timeout = 1000;
-    fd_printf(STO, "Waiting for %s...\r\n", file);
+    int first_attempt = 1;
+    
+    int fd = open(file, O_RDWR | O_NONBLOCK | O_NOCTTY);
+    if (fd >= 0) {
+        close(fd);
+        return 0;
+    }
+    
     while (!sig_exit) {
         if (check_exit_keys()) {
             sig_exit = 1;
             return -EINTR;
         }
         
-        int fd = open(file, O_RDWR | O_NONBLOCK | O_NOCTTY);
+        fd = open(file, O_RDWR | O_NONBLOCK | O_NOCTTY);
         if (fd >= 0) {
             close(fd);
-            fd_printf(STO, "Found %s\r\n", file);
+            if (!first_attempt) {
+                fd_printf(STO, "Found %s\r\n", file);
+            }
             return 0;
         } else {
             if (errno == EACCES) {
+                if (first_attempt) {
+                    fd_printf(STO, "Waiting for %s...\r\n", file);
+                    first_attempt = 0;
+                }
                 /* Wait until udev has setup the permissions */
                 while (1) {
                     fd = open(file, O_RDWR | O_NONBLOCK | O_NOCTTY);
@@ -3141,6 +3154,11 @@ wait_for_file (const char *file)
                     }
                 }
             }
+        }
+        
+        if (first_attempt) {
+            fd_printf(STO, "Waiting for %s...\r\n", file);
+            first_attempt = 0;
         }
         
         for (int s = 0; s < 50; s++) {
