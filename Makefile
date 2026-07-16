@@ -1,5 +1,5 @@
 
-VERSION = 4.1.4\(QIANG\)
+VERSION = 4.2.0\(QIANG\)
 
 #CC ?= gcc
 CPPFLAGS += -DVERSION_STR=\"$(VERSION)\"

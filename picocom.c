@@ -159,7 +159,7 @@ static tty_timestamp_mode_t tty_timestamp_mode = TTY_TIMESTAMP_MODE_DISABLE;
 #define M_NFLAGS 14
 
 /* default character mappings */
-#define M_I_DFL 0 //(M_IGNCR | M_LFCRLF)
+#define M_I_DFL (M_IGNCR | M_LFCRLF)
 #define M_O_DFL M_DELBS //(M_CRCRLF | M_LFCRLF | M_DELBS)
 #define M_E_DFL (M_DELBS | M_CRCRLF)
 
@@ -2296,6 +2296,11 @@ show_usage(char *name)
         printf("  NO_CUSTOM_BAUD is set\n");
 #endif
 
+    char imap_buf[128],omap_buf[128],emap_buf[128];
+    format_map(imap_buf, 128, opts.imap);
+    format_map(omap_buf, 128, opts.omap);
+    format_map(emap_buf, 128, opts.emap);
+
     printf("\nUsage is: %s [options] <tty port device>\n", s);
     printf("Options are:\n");
     printf("  --<b>aud <baudrate>\n");
@@ -2313,9 +2318,9 @@ show_usage(char *name)
     printf("  --no<l>ock\n");
     printf("  --<s>end-cmd <command>\n");
     printf("  --recei<v>e-cmd <command>\n");
-    printf("  --imap <map> (input mappings)\n");
-    printf("  --omap <map> (output mappings)\n");
-    printf("  --emap <map> (local-echo mappings)\n");
+    printf("  --imap <map> [%s] (read from serial port, if care 'cr(\\r)', remove 'igncr,lfcrlf')\n", imap_buf);
+    printf("  --omap <map> [%s] (sent to serial port)\n", omap_buf);
+    printf("  --emap <map> [%s] (echoed to terminal when enabled '--echo')\n", emap_buf);
     printf("  --lo<g>file <filename>\n");
     printf("  --init<S>tring <string>\n");
     printf("  --e<x>it-after <msec>\n");
