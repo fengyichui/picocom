@@ -53,6 +53,7 @@
 #include <getopt.h>
 
 #include "fdio.h"
+#include "rfc2217.h"
 #include "split.h"
 #include "term.h"
 #ifdef LINENOISE
@@ -296,6 +297,10 @@ int sig_exit = 0;
 
 int tty_fd = -1;
 int log_fd = -1;
+static int rfc_mode = 0;
+
+static ssize_t port_read(int fd, void *buf, size_t len) { return rfc_mode ? rfc2217_read(fd, buf, len) : read(fd, buf, len); }
+static ssize_t port_write(int fd, const void *buf, size_t len) { return rfc_mode ? rfc2217_write(fd, buf, len) : write(fd, buf, len); }
 
 /* RTS and DTR are usually raised upon opening the serial port (at least
    as tested on Linux, OpenBSD and macOS, but FreeBSD behave different) */
@@ -871,10 +876,8 @@ static int toggle_dtr(void)
 {
     int r;
 
-    if ( dtr_up )
-        r = term_lower_dtr(tty_fd);
-    else
-        r = term_raise_dtr(tty_fd);
+    if (rfc_mode) r = rfc2217_set_dtr(tty_fd, !dtr_up);
+    else if ( dtr_up ) r = term_lower_dtr(tty_fd); else r = term_raise_dtr(tty_fd);
     if ( r >= 0 )
         dtr_up = ! dtr_up;
 
@@ -885,10 +888,8 @@ static int toggle_rts(void)
 {
     int r;
 
-    if ( rts_up )
-        r = term_lower_rts(tty_fd);
-    else
-        r = term_raise_rts(tty_fd);
+    if (rfc_mode) r = rfc2217_set_rts(tty_fd, !rts_up);
+    else if ( rts_up ) r = term_lower_rts(tty_fd); else r = term_raise_rts(tty_fd);
     if ( r >= 0 )
         rts_up = ! rts_up;
 
@@ -938,12 +939,12 @@ static void cmd_pwm_timer_handler(cmd_pwm_ctrl_t *c)
     {
         if (c == &pwm_rts_ctrl)
         {
-            term_raise_rts(tty_fd);
+            if (rfc_mode) rfc2217_set_rts(tty_fd, 1); else term_raise_rts(tty_fd);
             rts_up = 1;
         }
         else
         {
-            term_raise_dtr(tty_fd);
+            if (rfc_mode) rfc2217_set_dtr(tty_fd, 1); else term_raise_dtr(tty_fd);
             dtr_up = 1;
         }
     }
@@ -953,12 +954,12 @@ static void cmd_pwm_timer_handler(cmd_pwm_ctrl_t *c)
 
         if (c == &pwm_rts_ctrl)
         {
-            term_lower_rts(tty_fd);
+            if (rfc_mode) rfc2217_set_rts(tty_fd, 0); else term_lower_rts(tty_fd);
             rts_up = 0;
         }
         else
         {
-            term_lower_dtr(tty_fd);
+            if (rfc_mode) rfc2217_set_dtr(tty_fd, 0); else term_lower_dtr(tty_fd);
             dtr_up = 0;
         }
     }
@@ -1082,9 +1083,9 @@ cleanup (int drain, int noreset, int hup)
 {
     if ( tty_fd >= 0 ) {
         /* Print msg if they fail? Can't do anything, anyway... */
-        if ( drain )
+        if ( drain && !rfc_mode )
             term_drain(tty_fd);
-        term_flush(tty_fd);
+        if (rfc_mode) rfc2217_flush(tty_fd, 1); else term_flush(tty_fd);
         /* term_flush does not work with some drivers. If we try to
            drain or even close the port while there are still data in
            it's output buffers *and* flow-control is enabled we may
@@ -1094,18 +1095,17 @@ cleanup (int drain, int noreset, int hup)
            the real flush above does works, then the fake one should
            amount to instantaneously switching f/c to none and then
            back to its proper setting. */
-        if ( opts.flow != FC_NONE ) term_fake_flush(tty_fd);
-        term_set_hupcl(tty_fd, !noreset || hup);
-        term_apply(tty_fd, 1);
+        if ( !rfc_mode && opts.flow != FC_NONE ) term_fake_flush(tty_fd);
+        if ( !rfc_mode ) { term_set_hupcl(tty_fd, !noreset || hup); term_apply(tty_fd, 1); }
         if ( noreset ) {
             pinfo("Skipping tty reset...\r\n");
-            term_erase(tty_fd);
+            if (!rfc_mode) term_erase(tty_fd);
 #ifdef USE_FLOCK
             /* Explicitly unlock tty_fd before exiting. See
                comments in term.c/term_exitfunc() for more. */
             flock(tty_fd, LOCK_UN);
 #endif
-            close(tty_fd);
+            if (rfc_mode) rfc2217_close(tty_fd); else close(tty_fd);
             tty_fd = -1;
         }
     }
@@ -1415,13 +1415,13 @@ show_status (int quiet)
     enum parity_e parity;
     int mismatch = 0;
 
-    term_refresh(tty_fd);
-
-    baud = term_get_baudrate(tty_fd, NULL);
-    flow = term_get_flowcntrl(tty_fd);
-    parity = term_get_parity(tty_fd);
-    bits = term_get_databits(tty_fd);
-    stopbits = term_get_stopbits(tty_fd);
+    if (rfc_mode) {
+        baud = rfc2217_get_baudrate(tty_fd); flow = rfc2217_get_flow(tty_fd);
+        parity = rfc2217_get_parity(tty_fd); bits = rfc2217_get_databits(tty_fd); stopbits = rfc2217_get_stopbits(tty_fd);
+    } else {
+        term_refresh(tty_fd); baud = term_get_baudrate(tty_fd, NULL); flow = term_get_flowcntrl(tty_fd);
+        parity = term_get_parity(tty_fd); bits = term_get_databits(tty_fd); stopbits = term_get_stopbits(tty_fd);
+    }
 
     statpf(STO, "\r\n");
 
@@ -1458,7 +1458,7 @@ show_status (int quiet)
         statpf(STO, "*** stopbits: %d\r\n", opts.stopbits);
     }
 
-    mctl = term_get_mctl(tty_fd);
+    mctl = rfc_mode ? rfc2217_get_mctl(tty_fd) : term_get_mctl(tty_fd);
     if (mctl >= 0 && mctl != MCTL_UNAVAIL) {
         if ( ((mctl & MCTL_DTR) ? 1 : 0) == dtr_up ) {
             statpf(STO, "*** dtr: %s\r\n", DTR_STR);
@@ -1895,10 +1895,8 @@ do_command (unsigned char c)
         } else {
             opts.baud = baud_down(opts.baud);
         }
-        term_set_baudrate(tty_fd, opts.baud);
-        tty_q.len = 0; term_flush(tty_fd);
-        term_apply(tty_fd, 1);
-        newbaud = term_get_baudrate(tty_fd, NULL);
+        if (rfc_mode) { rfc2217_set_baudrate(tty_fd, opts.baud); newbaud = rfc2217_get_baudrate(tty_fd); }
+        else { term_set_baudrate(tty_fd, opts.baud); tty_q.len = 0; term_flush(tty_fd); term_apply(tty_fd, 1); newbaud = term_get_baudrate(tty_fd, NULL); }
         if ( opts.baud != newbaud ) {
             fd_printf(STO, "\r\n*** baud: %d (%d) ***\r\n",
                       opts.baud, newbaud);
@@ -1909,10 +1907,8 @@ do_command (unsigned char c)
         break;
     case KEY_FLOW:
         opts.flow = flow_next(opts.flow);
-        term_set_flowcntrl(tty_fd, opts.flow);
-        tty_q.len = 0; term_flush(tty_fd);
-        term_apply(tty_fd, 1);
-        newflow = term_get_flowcntrl(tty_fd);
+        if (rfc_mode) { rfc2217_set_flow(tty_fd, opts.flow); newflow = rfc2217_get_flow(tty_fd); }
+        else { term_set_flowcntrl(tty_fd, opts.flow); tty_q.len = 0; term_flush(tty_fd); term_apply(tty_fd, 1); newflow = term_get_flowcntrl(tty_fd); }
         if ( opts.flow != newflow ) {
             fd_printf(STO, "\r\n*** flow: %s (%s) ***\r\n",
                       flow_str[opts.flow], flow_str[newflow]);
@@ -1923,10 +1919,8 @@ do_command (unsigned char c)
         break;
     case KEY_PARITY:
         opts.parity = parity_next(opts.parity);
-        term_set_parity(tty_fd, opts.parity);
-        tty_q.len = 0; term_flush(tty_fd);
-        term_apply(tty_fd, 1);
-        newparity = term_get_parity(tty_fd);
+        if (rfc_mode) { rfc2217_set_parity(tty_fd, opts.parity); newparity = rfc2217_get_parity(tty_fd); }
+        else { term_set_parity(tty_fd, opts.parity); tty_q.len = 0; term_flush(tty_fd); term_apply(tty_fd, 1); newparity = term_get_parity(tty_fd); }
         if (opts.parity != newparity ) {
             fd_printf(STO, "\r\n*** parity: %s (%s) ***\r\n",
                       parity_str[opts.parity],
@@ -1938,10 +1932,8 @@ do_command (unsigned char c)
         break;
     case KEY_BITS:
         opts.databits = bits_next(opts.databits);
-        term_set_databits(tty_fd, opts.databits);
-        tty_q.len = 0; term_flush(tty_fd);
-        term_apply(tty_fd, 1);
-        newbits = term_get_databits(tty_fd);
+        if (rfc_mode) { rfc2217_set_databits(tty_fd, opts.databits); newbits = rfc2217_get_databits(tty_fd); }
+        else { term_set_databits(tty_fd, opts.databits); tty_q.len = 0; term_flush(tty_fd); term_apply(tty_fd, 1); newbits = term_get_databits(tty_fd); }
         if (opts.databits != newbits ) {
             fd_printf(STO, "\r\n*** databits: %d (%d) ***\r\n",
                       opts.databits, newbits);
@@ -1952,10 +1944,8 @@ do_command (unsigned char c)
         break;
     case KEY_STOP:
         opts.stopbits = stopbits_next(opts.stopbits);
-        term_set_stopbits(tty_fd, opts.stopbits);
-        tty_q.len = 0; term_flush(tty_fd);
-        term_apply(tty_fd, 1);
-        newstopbits = term_get_stopbits(tty_fd);
+        if (rfc_mode) { rfc2217_set_stopbits(tty_fd, opts.stopbits); newstopbits = rfc2217_get_stopbits(tty_fd); }
+        else { term_set_stopbits(tty_fd, opts.stopbits); tty_q.len = 0; term_flush(tty_fd); term_apply(tty_fd, 1); newstopbits = term_get_stopbits(tty_fd); }
         if (opts.stopbits != newstopbits ) {
             fd_printf(STO, "\r\n*** stopbits: %d (%d) ***\r\n",
                       opts.stopbits, newstopbits);
@@ -2005,7 +1995,7 @@ do_command (unsigned char c)
         fd_printf(STO, "*** wrote %d bytes ***\r\n", n);
         break;
     case KEY_BREAK:
-        term_break(tty_fd);
+        if (rfc_mode) rfc2217_break(tty_fd); else term_break(tty_fd);
         fd_printf(STO, "\r\n*** break sent ***\r\n");
         break;
     case KEY_TIMESTAMP:
@@ -2156,7 +2146,7 @@ loop(void)
             /* read from port */
 
             do {
-                n = read(tty_fd, &buff_rd, sizeof(buff_rd));
+                n = port_read(tty_fd, &buff_rd, sizeof(buff_rd));
             } while (n < 0 && errno == EINTR);
             if (n == 0) {
                 if ( ! opts.no_reconnect ) {
@@ -2196,10 +2186,10 @@ loop(void)
             sz = (tty_q.len < tty_write_sz) ? tty_q.len : tty_write_sz;
             do {
                 if (opts.txdelay.tv_nsec) {
-                    n = write(tty_fd, tty_q.buff, 1);
+                    n = port_write(tty_fd, tty_q.buff, 1);
                     nanosleep(&opts.txdelay, NULL);
                 } else {
-                    n = write(tty_fd, tty_q.buff, sz);
+                    n = port_write(tty_fd, tty_q.buff, sz);
                 }
             } while ( n < 0 && errno == EINTR );
             if ( n <= 0 ) {
@@ -2301,7 +2291,8 @@ show_usage(char *name)
     format_map(omap_buf, 128, opts.omap);
     format_map(emap_buf, 128, opts.emap);
 
-    printf("\nUsage is: %s [options] <tty port device>\n", s);
+    printf("\nUsage is: %s [options] <device>\n", s);
+    printf("  device: /dev/ttyUSB0 or rfc2217://IP:PORT\n");
     printf("Options are:\n");
     printf("  --<b>aud <baudrate>\n");
     printf("  --<f>low x (=soft,xon/xoff) | h (=hard) | n (=none)\n");
@@ -3097,6 +3088,9 @@ char *autocomplete_common_ports(char *port)
     char *tmp = strdup(port);
     int i = 0;
 
+    if (rfc2217_is_url(port))
+        return port;
+
     /*
      * Only try autocomplete, if it does not start with a "/". This way we avoid
      * autocompletion on already complete paths
@@ -3120,6 +3114,13 @@ static void
 set_dtr_rts (void)
 {
     int r;
+    if (rfc_mode) {
+        if (opts.lower_rts) { if (rfc2217_set_rts(tty_fd, 0) < 0) fatal("failed to lower RTS of port"); rts_up = 0; }
+        else if (opts.raise_rts) { if (rfc2217_set_rts(tty_fd, 1) < 0) fatal("failed to raise RTS of port"); rts_up = 1; }
+        if (opts.lower_dtr) { if (rfc2217_set_dtr(tty_fd, 0) < 0) fatal("failed to lower DTR of port"); dtr_up = 0; }
+        else if (opts.raise_dtr) { if (rfc2217_set_dtr(tty_fd, 1) < 0) fatal("failed to raise DTR of port"); dtr_up = 1; }
+        return;
+    }
     if ( opts.lower_rts ) {
         r = term_lower_rts(tty_fd);
         if ( r < 0 )
@@ -3308,7 +3309,7 @@ reconnect_loop:
             fatal("cannot open %s: %s", opts.log_filename, strerror(errno));
     }
 
-    if (!opts.no_reconnect && opts.auto_connect == AUTO_CONNECT_DIRECT) {
+    if (!rfc2217_is_url(opts.port) && !opts.no_reconnect && opts.auto_connect == AUTO_CONNECT_DIRECT) {
         if ((r = wait_for_file(opts.port)) < 0) {
             if (sig_exit) {
                 pinfo("Terminating...\r\n");
@@ -3319,7 +3320,10 @@ reconnect_loop:
         }
     }
 
-    tty_fd = open(opts.port, O_RDWR | O_NONBLOCK | O_NOCTTY);
+    rfc_mode = rfc2217_is_url(opts.port);
+    tty_fd = rfc_mode ? rfc2217_open(opts.port, opts.baud, opts.parity, opts.databits,
+                                     opts.stopbits, opts.flow, !opts.lower_dtr, !opts.lower_rts)
+                      : open(opts.port, O_RDWR | O_NONBLOCK | O_NOCTTY);
     if (tty_fd < 0) {
         if (!opts.no_reconnect) {
             pinfo("Error: cannot open %s: %s\r\n", opts.port, strerror(errno));
@@ -3332,14 +3336,16 @@ reconnect_loop:
     }
 
 #ifdef USE_FLOCK
-    if ( ! opts.nolock ) {
+    if ( ! rfc_mode && ! opts.nolock ) {
         r = flock(tty_fd, LOCK_EX | LOCK_NB);
         if ( r < 0 )
             fatal("cannot lock %s: %s", opts.port, strerror(errno));
     }
 #endif
 
-    if ( opts.noinit ) {
+    if (rfc_mode) {
+        r = 0;
+    } else if ( opts.noinit ) {
         r = term_add(tty_fd);
     } else {
         r = term_set(tty_fd,
@@ -3357,7 +3363,7 @@ reconnect_loop:
     /* Set DTR and RTS status, as quickly as possible after opening
        the serial port (i.e. before configuring it) */
     set_dtr_rts();
-    r = term_apply(tty_fd, 0);
+    r = rfc_mode ? 0 : term_apply(tty_fd, 0);
     if ( r < 0 )
         fatal("failed to config port: %s",
               term_strerror(term_errno, errno));
@@ -3366,7 +3372,7 @@ reconnect_loop:
        RTS */
     set_dtr_rts();
 
-    set_tty_write_sz(term_get_baudrate(tty_fd, NULL));
+    set_tty_write_sz(rfc_mode ? rfc2217_get_baudrate(tty_fd) : term_get_baudrate(tty_fd, NULL));
 
     /* Check for settings mismatch and print warning */
     if ( !opts.quiet && !opts.noinit && show_status(1) != 0 ) {
@@ -3435,8 +3441,7 @@ reconnect_loop:
     if (!opts.no_reconnect && ler == LE_RECONNECT) {
         pinfo("\r\npicocom: Port disconnected. Reconnecting...\r\n");
         if (tty_fd >= 0) {
-            term_erase(tty_fd);
-            close(tty_fd);
+            if (rfc_mode) rfc2217_close(tty_fd); else { term_erase(tty_fd); close(tty_fd); }
             tty_fd = -1;
         }
         if (log_fd >= 0) {

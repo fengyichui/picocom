@@ -443,3 +443,11 @@ To see if your binary has been compiled with custom baudrate support,
 and / or if it has detected the `NO_CUSTOM_BAUD` variable, run it with
 the **--help** option, and take a look at the first few lines of
 output.
+
+RFC2217 network serial ports can be selected with a `rfc2217://HOST:PORT`
+device URL. For example:
+
+    picocom --baud 460800 rfc2217://192.0.2.10:22250
+
+The client negotiates Telnet BINARY/SGA and RFC2217 serial settings while
+keeping Telnet control frames out of the serial data stream.

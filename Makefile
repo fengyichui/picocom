@@ -51,11 +51,15 @@ CPPFLAGS += -DNO_CUSTOM_BAUD
 ## Comment this out to disable inotify support for watching files on Linux
 CPPFLAGS += -DINOTIFY_SUPPORT
 
-OBJS += picocom.o term.o fdio.o split.o custbaud.o termios2.o custbaud_bsd.o
+OBJS += picocom.o term.o fdio.o split.o custbaud.o termios2.o custbaud_bsd.o rfc2217.o
 picocom : $(OBJS)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
-picocom.o : picocom.c term.h fdio.h split.h custbaud.h
+picocom.o : picocom.c term.h fdio.h split.h custbaud.h rfc2217.h
+rfc2217.o : rfc2217.c rfc2217.h
+
+test-rfc2217: test_rfc2217.c rfc2217.o
+	$(CC) $(CFLAGS) -o $@ test_rfc2217.c rfc2217.o
 term.o : term.c term.h termios2.h custbaud_bsd.h custbaud.h
 split.o : split.c split.h
 fdio.o : fdio.c fdio.h
@@ -91,9 +95,9 @@ picocom.1.pdf : picocom.1
 
 
 clean:
-	rm -f picocom.o term.o fdio.o split.o
+	rm -f picocom.o term.o fdio.o split.o test_rfc2217
 	rm -f linenoise-1.0/linenoise.o
-	rm -f custbaud.o termios2.o custbaud_bsd.o
+	rm -f custbaud.o termios2.o custbaud_bsd.o rfc2217.o
 	rm -f *~
 	rm -f \#*\#
 
