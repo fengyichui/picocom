@@ -16,16 +16,22 @@ static int test_live(const char *url)
     fd = rfc2217_open(url, 460800, 0, 8, 1, 0, 1, 1);
     if (fd < 0) return 1;
     if (rfc2217_get_mctl(fd) != 1) return 1;
-    if (rfc2217_write(fd, reset, sizeof(reset)) != (ssize_t)sizeof(reset)) return 1;
-    while (total < 7) {
-        FD_ZERO(&rdset); FD_SET(fd, &rdset);
-        if (select(fd + 1, &rdset, NULL, NULL, &timeout) != 1) return 1;
-        n = rfc2217_read(fd, response + total, sizeof(response) - total);
-        if (n > 0) total += n;
-        else if (n == 0 || errno != EAGAIN) return 1;
+    for (int attempt = 0; attempt < 4; attempt++) {
+        total = 0;
+        if (rfc2217_write(fd, reset, sizeof(reset)) != (ssize_t)sizeof(reset)) return 1;
+        while (total < 7) {
+            timeout.tv_sec = 3;
+            timeout.tv_usec = 0;
+            FD_ZERO(&rdset); FD_SET(fd, &rdset);
+            if (select(fd + 1, &rdset, NULL, NULL, &timeout) != 1) return 1;
+            n = rfc2217_read(fd, response + total, sizeof(response) - total);
+            if (n > 0) total += n;
+            else if (n == 0 || errno != EAGAIN) return 1;
+        }
+        if (memcmp(response, "\x04\x0e\x04\x01\x03\x0c\x00", 7) != 0) return 1;
     }
     rfc2217_close(fd);
-    return memcmp(response, "\x04\x0e\x04\x01\x03\x0c\x00", 7) == 0 ? 0 : 1;
+    return 0;
 }
 
 int main(int argc, char **argv)

@@ -51,15 +51,19 @@ CPPFLAGS += -DNO_CUSTOM_BAUD
 ## Comment this out to disable inotify support for watching files on Linux
 CPPFLAGS += -DINOTIFY_SUPPORT
 
-OBJS += picocom.o term.o fdio.o split.o custbaud.o termios2.o custbaud_bsd.o rfc2217.o
+OBJS += picocom.o term.o fdio.o split.o custbaud.o termios2.o custbaud_bsd.o rfc2217.o hexdump.o
 picocom : $(OBJS)
 	$(LD) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
-picocom.o : picocom.c term.h fdio.h split.h custbaud.h rfc2217.h
+picocom.o : picocom.c term.h fdio.h split.h custbaud.h rfc2217.h hexdump.h
 rfc2217.o : rfc2217.c rfc2217.h
+hexdump.o : hexdump.c hexdump.h
 
 test-rfc2217: test_rfc2217.c rfc2217.o
 	$(CC) $(CFLAGS) -o $@ test_rfc2217.c rfc2217.o
+
+test-hexdump: test_hexdump.c hexdump.o
+	$(CC) $(CFLAGS) -o $@ test_hexdump.c hexdump.o
 term.o : term.c term.h termios2.h custbaud_bsd.h custbaud.h
 split.o : split.c split.h
 fdio.o : fdio.c fdio.h
@@ -95,9 +99,9 @@ picocom.1.pdf : picocom.1
 
 
 clean:
-	rm -f picocom.o term.o fdio.o split.o test_rfc2217
+	rm -f picocom.o term.o fdio.o split.o test_rfc2217 test_hexdump
 	rm -f linenoise-1.0/linenoise.o
-	rm -f custbaud.o termios2.o custbaud_bsd.o rfc2217.o
+	rm -f custbaud.o termios2.o custbaud_bsd.o rfc2217.o hexdump.o
 	rm -f *~
 	rm -f \#*\#
 

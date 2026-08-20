@@ -31,7 +31,8 @@ LOCAL_SRC_FILES := \
     fdio.c \
     split.c \
     termios2.c \
-    rfc2217.c
+    rfc2217.c \
+    hexdump.c
 
 LOCAL_CFLAGS += -DVERSION_STR=\"$(VERSION)\"
 

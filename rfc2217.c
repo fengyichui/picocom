@@ -38,6 +38,25 @@ struct rfc_state {
 };
 static struct rfc_state *states;
 
+ssize_t rfc2217_read(int fd, void *buf, size_t len);
+
+static void wait_for_negotiation(int fd, int timeout_ms)
+{
+    unsigned char discard[256];
+    struct timeval tv;
+    fd_set rdset;
+    int loops = timeout_ms / 20;
+
+    while (loops-- > 0) {
+        FD_ZERO(&rdset);
+        FD_SET(fd, &rdset);
+        tv.tv_sec = 0;
+        tv.tv_usec = 20000;
+        if (select(fd + 1, &rdset, NULL, NULL, &tv) > 0)
+            (void)rfc2217_read(fd, discard, sizeof(discard));
+    }
+}
+
 static struct rfc_state *find_state(int fd)
 {
     struct rfc_state *s;
@@ -59,6 +78,11 @@ static int send_all(int fd, const unsigned char *p, size_t n)
         return -1;
     }
     return 0;
+}
+
+static int telnet_option_supported(unsigned char option)
+{
+    return option == BINARY || option == SGA || option == COM_PORT;
 }
 
 static int subneg(int fd, unsigned char cmd, const void *data, size_t len)
@@ -103,7 +127,9 @@ int rfc2217_open(const char *url, int baud, int parity, int databits,
     s = calloc(1, sizeof(*s)); if (!s) { close(fd); errno = ENOMEM; return -1; }
     s->fd=fd; s->baud=baud; s->parity=parity; s->bits=databits; s->stop=stopbits; s->flow=flow; s->dtr=dtr; s->rts=rts; s->mctl=0;
     s->next=states; states=s;
+    wait_for_negotiation(fd, 100);
     rfc2217_set_baudrate(fd, baud); rfc2217_set_databits(fd, databits); rfc2217_set_parity(fd, parity); rfc2217_set_stopbits(fd, stopbits); rfc2217_set_flow(fd, flow); rfc2217_set_dtr(fd, dtr); rfc2217_set_rts(fd, rts);
+    wait_for_negotiation(fd, 100);
     return fd;
 }
 
@@ -135,7 +161,7 @@ ssize_t rfc2217_read(int fd, void *buf, size_t len)
     do {
         r = recv(fd, in, sizeof(in), 0);
         if (r <= 0) return n ? (ssize_t)n : r;
-        for(i=0;i<(size_t)r && n<len;i++){ unsigned char c=in[i]; if(s->state==0){if(c==IAC)s->state=1;else ((unsigned char*)buf)[n++]=c;} else if(s->state==1){if(c==IAC){if(n<len)((unsigned char*)buf)[n++]=c;s->state=0;} else if(c==SB){s->state=2;s->sb_len=0;} else if(c==DO||c==DONT||c==WILL||c==WONT){s->state=c;} else s->state=0;} else if(s->state==DO||s->state==DONT||s->state==WILL||s->state==WONT){ unsigned char a[3]={IAC, (s->state==DO)?WILL:(s->state==WILL)?DO:(s->state==DONT)?WONT:DONT, c}; send_all(fd,a,3); s->state=0; } else if(s->state==2){ if(c==IAC)s->state=3; else if(s->sb_len<sizeof(s->sb))s->sb[s->sb_len++]=c; } else { if(c==SE){s->state=0;s->sb_len=0;} else {s->state=2;} } }
+        for(i=0;i<(size_t)r && n<len;i++){ unsigned char c=in[i]; if(s->state==0){if(c==IAC)s->state=1;else ((unsigned char*)buf)[n++]=c;} else if(s->state==1){if(c==IAC){if(n<len)((unsigned char*)buf)[n++]=c;s->state=0;} else if(c==SB){s->state=2;s->sb_len=0;} else if(c==DO||c==DONT||c==WILL||c==WONT){s->state=c;} else s->state=0;} else if(s->state==DO||s->state==DONT||s->state==WILL||s->state==WONT){ unsigned char reply; if(s->state==DO) reply=telnet_option_supported(c)?WILL:WONT; else if(s->state==WILL) reply=telnet_option_supported(c)?DO:DONT; else reply=(s->state==DONT)?WONT:DONT; { unsigned char a[3]={IAC,reply,c}; send_all(fd,a,3); } s->state=0; } else if(s->state==2){ if(c==IAC)s->state=3; else if(s->sb_len<sizeof(s->sb))s->sb[s->sb_len++]=c; } else { if(c==SE){s->state=0;s->sb_len=0;} else {s->state=2;} } }
     } while (n == 0);
     return (ssize_t)n;
 }

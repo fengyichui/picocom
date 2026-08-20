@@ -53,6 +53,7 @@
 #include <getopt.h>
 
 #include "fdio.h"
+#include "hexdump.h"
 #include "rfc2217.h"
 #include "split.h"
 #include "term.h"
@@ -103,6 +104,8 @@ typedef enum {
 
 static struct timeval tty_timestamp_relative_tv_ref;
 static tty_timestamp_mode_t tty_timestamp_mode = TTY_TIMESTAMP_MODE_DISABLE;
+static int tty_hexdump_mode = 0;
+static size_t tty_hexdump_offset = 0;
 
 /**********************************************************************/
 
@@ -138,6 +141,7 @@ static tty_timestamp_mode_t tty_timestamp_mode = TTY_TIMESTAMP_MODE_DISABLE;
 #define KEY_WRITE       CKEY('w') /* write string */
 #define KEY_BREAK       CKEY('\\') /* break */
 #define KEY_TIMESTAMP   CKEY('t') /* timestamp */
+#define KEY_DUMP        CKEY('m') /* toggle received data hexdump */
 #define KEY_CMD         CKEY('c') /* command mode */
 
 /**********************************************************************/
@@ -1566,6 +1570,7 @@ show_keys()
     snprintf(left[left_len++], 80, "*** [C-%c] Toggle RTS", KEYC(KEY_TOG_RTS));
     snprintf(left[left_len++], 80, "*** [C-%c] Send break", KEYC(KEY_BREAK));
     snprintf(left[left_len++], 80, "*** [C-%c] Toggle timestamp", KEYC(KEY_TIMESTAMP));
+    snprintf(left[left_len++], 80, "*** [C-%c] Toggle received data hexdump", KEYC(KEY_DUMP));
     snprintf(left[left_len++], 80, "*** [C-%c] Toggle local echo", KEYC(KEY_LECHO));
     snprintf(left[left_len++], 80, "*** [C-%c] Write hex (11 AA FF, 11AAFF, 11:AA:FF)", KEYC(KEY_HEX));
     snprintf(left[left_len++], 80, "*** [C-%c] Write string (abc\\n, \\x11\\xAA\\xFF)", KEYC(KEY_WRITE));
@@ -1823,8 +1828,13 @@ tty_q_push(const char *s, int len) {
             fd_printf(STO, "New tty_q size: %d\r\n", sz);
 #endif
         }
-        n = do_map((char *)tty_q.buff + tty_q.len,
-                   opts.omap, s[i]);
+        if (rfc_mode) {
+            tty_q.buff[tty_q.len] = (unsigned char)s[i];
+            n = 1;
+        } else {
+            n = do_map((char *)tty_q.buff + tty_q.len,
+                       opts.omap, s[i]);
+        }
         tty_q.len += n;
         /* write to STO if local-echo is enabled */
         if ( opts.lecho )
@@ -2011,6 +2021,12 @@ do_command (unsigned char c)
         fd_printf(STO, "\r\n*** Timestamp %s ***\r\n", tty_timestamp_mode==TTY_TIMESTAMP_MODE_DISABLE ? "disabled" :
                                                        tty_timestamp_mode==TTY_TIMESTAMP_MODE_ABSOLUTE ? "absolute" : "relative");
         break;
+    case KEY_DUMP:
+        tty_hexdump_mode = !tty_hexdump_mode;
+        tty_hexdump_offset = 0;
+        fd_printf(STO, "\r\n*** Received data hexdump: %s ***\r\n",
+                  tty_hexdump_mode ? "enabled" : "disabled");
+        break;
     case KEY_CMD:
         read_exec_cmd();
         break;
@@ -2173,13 +2189,29 @@ loop(void)
                 if ( opts.log_filename )
                     if ( writen_ni(log_fd, buff_rd, n) < n )
                         fatal("write to logfile failed: %s", strerror(errno));
-                for (i = 0; i < n; i++) {
-                    bmp += do_timestamp(bmp, buff_rd[i]);
-                    bmp += do_map(bmp, opts.imap, buff_rd[i]);
+                if (tty_hexdump_mode) {
+                    for (i = 0; i < n; i += 16) {
+                        char dump[80];
+                        int count = n - i;
+                        int dump_len;
+                        if (count > 16) count = 16;
+                        dump_len = hexdump_format_line(dump, sizeof(dump),
+                                                       tty_hexdump_offset,
+                                                       (unsigned char *)buff_rd + i,
+                                                       count);
+                        if (dump_len < 0 || writen_ni(STO, dump, dump_len) < dump_len)
+                            fatal("write to stdout failed: %s", strerror(errno));
+                        tty_hexdump_offset += count;
+                    }
+                } else {
+                    for (i = 0; i < n; i++) {
+                        bmp += do_timestamp(bmp, buff_rd[i]);
+                        bmp += do_map(bmp, opts.imap, buff_rd[i]);
+                    }
+                    n = bmp - buff_map;
+                    if ( writen_ni(STO, buff_map, n) < n )
+                        fatal("write to stdout failed: %s", strerror(errno));
                 }
-                n = bmp - buff_map;
-                if ( writen_ni(STO, buff_map, n) < n )
-                    fatal("write to stdout failed: %s", strerror(errno));
             }
         }
 
