@@ -110,10 +110,16 @@ int rfc2217_open(const char *url, int baud, int parity, int databits,
 int rfc2217_close(int fd)
 {
     struct rfc_state **pp = &states;
+    int result;
     while (*pp && (*pp)->fd != fd) pp = &(*pp)->next;
-    if (!*pp) return close(fd);
+    if (!*pp) {
+        shutdown(fd, SHUT_RDWR);
+        return close(fd);
+    }
     { struct rfc_state *s = *pp; *pp = s->next; free(s); }
-    return close(fd);
+    shutdown(fd, SHUT_RDWR);
+    result = close(fd);
+    return result;
 }
 
 size_t rfc2217_encode_data(const unsigned char *in, size_t len, unsigned char *out, size_t outlen)

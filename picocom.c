@@ -1107,6 +1107,11 @@ cleanup (int drain, int noreset, int hup)
 #endif
             if (rfc_mode) rfc2217_close(tty_fd); else close(tty_fd);
             tty_fd = -1;
+        } else if (rfc_mode) {
+            /* RFC2217 sockets have no termios reset path, but must still be
+               closed explicitly before process exit. */
+            rfc2217_close(tty_fd);
+            tty_fd = -1;
         }
     }
 
