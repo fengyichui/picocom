@@ -161,7 +161,8 @@ static size_t tty_hexdump_offset = 0;
 #define M_LFHEX   (1 << 11) /* map LF --> hex */
 #define M_8BITHEX (1 << 12) /* map 8-bit chars --> hex */
 #define M_NRMHEX  (1 << 13) /* map normal ASCII chars --> hex */
-#define M_NFLAGS 14
+#define M_NULHEX  (1 << 14) /* map NUL --> hex */
+#define M_NFLAGS 15
 
 /* default character mappings */
 #define M_I_DFL (M_IGNCR | M_LFCRLF)
@@ -187,6 +188,7 @@ struct map_names_s {
     { "lfhex", M_LFHEX },
     { "8bithex", M_8BITHEX },
     { "nrmhex", M_NRMHEX },
+    { "nulhex", M_NULHEX },
     /* Sentinel */
     { NULL, 0 }
 };
@@ -1285,7 +1287,9 @@ do_map (char *b, int map, char c)
         break;
     case '\x00':
         /* NULL mappings */
-        n = map2hex(b,c);
+        if ( map & M_NULHEX ) {
+            n = map2hex(b,c);
+        }
         break;
     default:
         break;

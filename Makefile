@@ -59,11 +59,11 @@ picocom.o : picocom.c term.h fdio.h split.h custbaud.h rfc2217.h hexdump.h
 rfc2217.o : rfc2217.c rfc2217.h
 hexdump.o : hexdump.c hexdump.h
 
-test-rfc2217: test_rfc2217.c rfc2217.o
-	$(CC) $(CFLAGS) -o $@ test_rfc2217.c rfc2217.o
+test-rfc2217: tests/test_rfc2217.c rfc2217.o
+	$(CC) $(CFLAGS) -I. -o $@ tests/test_rfc2217.c rfc2217.o
 
-test-hexdump: test_hexdump.c hexdump.o
-	$(CC) $(CFLAGS) -o $@ test_hexdump.c hexdump.o
+test-hexdump: tests/test_hexdump.c hexdump.o
+	$(CC) $(CFLAGS) -I. -o $@ tests/test_hexdump.c hexdump.o
 term.o : term.c term.h termios2.h custbaud_bsd.h custbaud.h
 split.o : split.c split.h
 fdio.o : fdio.c fdio.h
@@ -99,9 +99,10 @@ picocom.1.pdf : picocom.1
 
 
 clean:
-	rm -f picocom.o term.o fdio.o split.o test_rfc2217 test_hexdump
+	rm -f picocom.o term.o fdio.o split.o
 	rm -f linenoise-1.0/linenoise.o
 	rm -f custbaud.o termios2.o custbaud_bsd.o rfc2217.o hexdump.o
+	rm -f test-rfc2217 test-hexdump
 	rm -f *~
 	rm -f \#*\#
 
